@@ -171,10 +171,14 @@ Use `--local-context 8192` to adjust the context size if the model and available
 memory allow it. VIAC offloads model layers to CUDA or Metal when supported and
 falls back to CPU if GPU offload is unavailable or model loading fails. It
 batches papers based on tokenized input and reserves space for responses; a
-truncated batch is retried in smaller batches. Synthesis is compressed in
-context-sized steps. An individual paper or profile that cannot fit still
-requires a larger context or shorter input. Paper analysis runs on the local
-machine; no paper content or profile is sent to a hosted AI API. The
+truncated batch is retried in smaller batches. If a single-paper response is
+still truncated, VIAC retries with a shorter answer and trims an oversized
+abstract to fit. Synthesis is compressed in context-sized steps. Paper metadata
+or a profile that still cannot fit requires a larger context or shorter input.
+If the model still cannot safely complete a concise paper response or synthesis,
+VIAC notes that in the report and preserves the other analyses. Paper analysis
+runs on the local machine; no paper content or profile is sent to a hosted AI
+API. The
 `.analysis.md` report contains concise per-paper assessments and a cross-paper
 synthesis. Abstract retrieval from arXiv is unchanged.
 
