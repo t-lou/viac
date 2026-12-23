@@ -16,8 +16,9 @@ from viac import Paper, parse_args
 
 
 class FakeModel:
-    def __init__(self):
+    def __init__(self, responses=None):
         self.prompts = []
+        self.responses = list(responses or [])
 
     def tokenize(self, content, add_bos=True):
         return content.decode("utf-8").split()
@@ -25,14 +26,12 @@ class FakeModel:
     def create_chat_completion(self, messages, **kwargs):
         prompt = messages[-1]["content"]
         self.prompts.append(prompt)
-        if prompt.startswith("Write at most five concise bullets"):
-            content = "Read the papers on shared themes first."
-        elif prompt.startswith("Compress"):
-            content = "Compressed paper notes."
-        else:
-            content = (
-                "Paper analysis with relevance scores and reading recommendations."
-            )
+        content = self.responses.pop(0) if self.responses else (
+            "FIT: 4\n"
+            "ACTION: READ\n"
+            "WHY: It directly matches the research interests.\n"
+            "SUMMARY: The paper proposes a method and reports benchmark results."
+        )
         return {
             "choices": [
                 {
@@ -109,21 +108,72 @@ class LocalAnalysisTests(unittest.TestCase):
                 self.assertEqual(output.with_suffix(".analysis.md").exists(), enabled)
                 self.assertEqual(analyze.called, enabled)
 
-    def test_report_uses_batched_papers_and_adds_synthesis(self):
+    def test_report_selects_and_summarizes_each_paper_individually(self):
         model = FakeModel()
         with patch.object(local_analysis, "_load_model", return_value=(model, "Metal")):
             report = local_analysis.analyze_papers(
                 matches(5), Path("qwen.gguf"), "I study computer vision."
             )
 
-        self.assertIn("- Inference device: Metal", report)
-        self.assertIn("- Papers analyzed: 5", report)
-        self.assertIn("## Cross-paper synthesis", report)
-        self.assertIn("Read the papers on shared themes first.", report)
-        self.assertEqual(len(model.prompts), 3)
-        self.assertIn('"2601.00000"', model.prompts[0])
+        self.assertIn("`qwen.gguf` (Metal)", report)
+        self.assertIn("- Papers reviewed: 5", report)
+        self.assertIn("# arXiv reading selection", report)
+        self.assertIn("## Read first (top 10)", report)
+        self.assertIn("## Skim (0)", report)
+        self.assertIn("## Skip (0)", report)
+        self.assertIn("## Short analysis of selected papers", report)
+        self.assertIn("**Fit:** 4/5", report)
+        self.assertIn("**Summary:** The paper proposes a method and reports benchmark results.", report)
+        self.assertNotIn("### Batch", report)
+        self.assertEqual(len(model.prompts), 5)
+        self.assertIn("Paper 0", model.prompts[0])
         self.assertIn("I study computer vision.", model.prompts[0])
-        self.assertIn("2601.00004", model.prompts[1])
+        self.assertIn("Paper 4", model.prompts[4])
+
+    def test_only_shortlists_ten_papers_for_full_analysis(self):
+        model = FakeModel()
+        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
+            report = local_analysis.analyze_papers(matches(12), Path("model.gguf"))
+
+        self.assertIn("- Selection: 10 read first, 2 read later, 0 skim, 0 skip", report)
+        self.assertEqual(report.count("**Summary:**"), 10)
+        self.assertIn("## Read later (2)", report)
+        self.assertEqual(len(model.prompts), 12)
+
+    def test_analyzes_highest_fit_skims_when_there_are_no_read_recommendations(self):
+        model = FakeModel(
+            responses=[
+                "FIT: 3\nACTION: SKIM\nWHY: Partial fit.\nSUMMARY: Brief summary.",
+                "FIT: 3\nACTION: SKIM\nWHY: Partial fit.\nSUMMARY: Brief summary.",
+            ]
+        )
+        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
+            report = local_analysis.analyze_papers(matches(2), Path("model.gguf"))
+
+        self.assertIn("## Short analysis of highest-fit Skim papers", report)
+        self.assertEqual(report.count("**Summary:**"), 2)
+
+    def test_report_groups_read_skim_skip_and_ranks_read_papers(self):
+        model = FakeModel(
+            responses=[
+                "FIT: 3\nACTION: READ\nWHY: Some overlap with my interests.\nSUMMARY: It describes a segmentation method.",
+                "FIT: 5\nACTION: READ\nWHY: Strong match for my research.\nSUMMARY: It introduces a perception model.",
+                "FIT: 1\nACTION: SKIP\nWHY: Little connection to my work.\nSUMMARY: It studies an unrelated topic.",
+            ]
+        )
+        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
+            report = local_analysis.analyze_papers(matches(3), Path("model.gguf"))
+
+        self.assertIn("- Selection: 1 read first, 0 read later, 1 skim, 1 skip", report)
+        self.assertLess(
+            report.index("**2601.00001 — Paper 1**"),
+            report.index("## Skim (1)"),
+        )
+        self.assertIn("## Skip (1)", report)
+        self.assertNotIn(
+            "**Fit:** 3/5",
+            report.split("## Short analysis", 1)[1].split("## ", 1)[0],
+        )
 
     def test_empty_matches_do_not_load_the_optional_model(self):
         with patch.object(local_analysis, "_load_model") as load_model:
@@ -131,69 +181,6 @@ class LocalAnalysisTests(unittest.TestCase):
 
         self.assertIn("No papers matched", report)
         load_model.assert_not_called()
-
-    def test_unknown_paper_ids_are_corrected_before_report(self):
-        with patch.object(
-            local_analysis,
-            "_generate",
-            side_effect=[
-                "Read 2601.99999 first.",
-                "Read 2601.00000 first.",
-            ],
-        ) as generate:
-            answer = local_analysis._validated_generate(
-                FakeModel(), "Synthesize the papers.", 100, {"2601.00000"}
-            )
-
-        self.assertEqual(answer, "Read 2601.00000 first.")
-        self.assertEqual(generate.call_count, 2)
-        self.assertIn("Unknown ids to remove: 2601.99999", generate.call_args.args[1])
-
-    def test_persistent_unknown_synthesis_citation_is_reported_not_silenced(self):
-        warnings = io.StringIO()
-        with (
-            patch.object(
-                local_analysis, "_load_model", return_value=(FakeModel(), "CPU")
-            ),
-            patch.object(
-                local_analysis,
-                "_validated_generate",
-                side_effect=[
-                    "Paper 2601.00000: score 4/5; Read.",
-                    local_analysis.UnsupportedCitationError({"2601.99999"}),
-                ],
-            ),
-            contextlib.redirect_stderr(warnings),
-        ):
-            report = local_analysis.analyze_papers(matches(2), Path("qwen.gguf"))
-
-        self.assertIn("Synthesis omitted", report)
-        self.assertNotIn("2601.99999", report)
-        self.assertIn("2601.99999", warnings.getvalue())
-        self.assertIn("Paper 2601.00000: score 4/5; Read.", report)
-
-    def test_synthesis_compression_limit_keeps_completed_paper_analyses(self):
-        model = FakeModel()
-        warnings = io.StringIO()
-        with (
-            patch.object(local_analysis, "_load_model", return_value=(model, "CPU")),
-            patch.object(
-                local_analysis,
-                "_validated_generate",
-                return_value="Paper 2601.00000: relevance 4/5; Read.",
-            ),
-            patch.object(
-                local_analysis,
-                "_fit_notes",
-                side_effect=RuntimeError("a synthesis note exceeded its output limit"),
-            ),
-            contextlib.redirect_stderr(warnings),
-        ):
-            report = local_analysis.analyze_papers(matches(2), Path("model.gguf"))
-
-        self.assertIn("Paper 2601.00000: relevance 4/5; Read.", report)
-        self.assertIn("Synthesis omitted", report)
-        self.assertIn("cross-paper synthesis omitted", warnings.getvalue())
 
     def test_model_loader_uses_metal_offload_when_available(self):
         class FakeLlama:
@@ -295,11 +282,11 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(local_analysis, "_has_nvidia_gpu", return_value=True),
                 patch.object(local_analysis, "_available_memory", return_value=0),
                 patch.object(local_analysis.sys, "platform", "linux"),
-            ):
-                with self.assertRaisesRegex(
+                self.assertRaisesRegex(
                     RuntimeError, "not enough available system memory"
-                ):
-                    local_analysis._load_model(model_path, 4096, "CUDA")
+                ),
+            ):
+                local_analysis._load_model(model_path, 4096, "CUDA")
 
     def test_selection_falls_back_to_cpu_and_rejects_insufficient_memory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -504,24 +491,7 @@ class LocalAnalysisTests(unittest.TestCase):
                 fetch.assert_not_called()
             self.assertEqual(existing.read_bytes(), b"existing")
 
-    def test_truncated_batch_is_split_without_losing_papers(self):
-        class LimitedModel(FakeModel):
-            def create_chat_completion(self, messages, **kwargs):
-                result = super().create_chat_completion(messages, **kwargs)
-                if messages[-1]["content"].count('"arxiv_id"') > 1:
-                    result["choices"][0]["finish_reason"] = "length"
-                return result
-
-        model = LimitedModel()
-        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
-            report = local_analysis.analyze_papers(matches(4), Path("model.gguf"))
-        self.assertEqual(report.count("### Batch "), 4)
-        for index in range(4):
-            self.assertTrue(
-                any(f'"2601.0000{index}"' in prompt for prompt in model.prompts)
-            )
-
-    def test_truncated_single_paper_retries_with_a_concise_request(self):
+    def test_truncated_assessment_retries_with_a_smaller_token_budget(self):
         class OutputLimitedModel(FakeModel):
             def __init__(self):
                 super().__init__()
@@ -538,12 +508,12 @@ class LocalAnalysisTests(unittest.TestCase):
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(1), Path("model.gguf"))
 
-        self.assertEqual(model.token_limits, [512, 160])
-        self.assertIn("**Paper:** 2601.00000 — Paper 0", report)
-        self.assertIn("Paper analysis with relevance scores", report)
-        self.assertIn("Return only three short lines", model.prompts[1])
+        self.assertEqual(model.token_limits, [128, 64])
+        self.assertIn("### 2601.00000 — Paper 0", report)
+        self.assertIn("**Fit:** 4/5", report)
+        self.assertEqual(len(model.prompts), 2)
 
-    def test_persistently_truncated_single_paper_keeps_a_partial_report(self):
+    def test_persistently_truncated_assessment_keeps_a_partial_report(self):
         class AlwaysLimitedModel(FakeModel):
             def __init__(self):
                 super().__init__()
@@ -559,53 +529,9 @@ class LocalAnalysisTests(unittest.TestCase):
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(1), Path("model.gguf"))
 
-        self.assertEqual(model.token_limits, [512, 160, 64])
-        self.assertIn("**Paper:** 2601.00000 — Paper 0", report)
-        self.assertIn("Response truncated at the local model token limit", report)
-
-    def test_unknown_paper_citations_retry_concisely(self):
-        model = FakeModel()
-        with (
-            patch.object(local_analysis, "_load_model", return_value=(model, "CPU")),
-            patch.object(
-                local_analysis,
-                "_validated_generate",
-                side_effect=[
-                    local_analysis.UnsupportedCitationError({"2612.32850"}),
-                    "Relevance: 4/5\nRecommendation: Read\nSummary: A grounded summary.",
-                ],
-            ) as generate,
-        ):
-            report = local_analysis.analyze_papers(matches(1), Path("model.gguf"))
-
-        self.assertEqual(generate.call_count, 2)
-        self.assertIn("**Paper:** 2601.00000 — Paper 0", report)
-        self.assertIn("A grounded summary.", report)
-        self.assertNotIn("2612.32850", report)
-
-    def test_persistent_unknown_paper_citations_do_not_abort_report(self):
-        model = FakeModel()
-        warnings = io.StringIO()
-        with (
-            patch.object(local_analysis, "_load_model", return_value=(model, "CPU")),
-            patch.object(
-                local_analysis,
-                "_validated_generate",
-                side_effect=[
-                    local_analysis.UnsupportedCitationError({"2612.32850"}),
-                    local_analysis.UnsupportedCitationError({"2612.32860"}),
-                    local_analysis.UnsupportedCitationError({"2612.32870"}),
-                ],
-            ),
-            contextlib.redirect_stderr(warnings),
-        ):
-            report = local_analysis.analyze_papers(matches(1), Path("model.gguf"))
-
-        self.assertIn("Analysis omitted", report)
-        self.assertNotIn("2612.32860", report)
-        self.assertIn("## Cross-paper synthesis", report)
-        self.assertIn("analysis omitted for 2601.00000", warnings.getvalue())
-        self.assertIn("2612.32870", warnings.getvalue())
+        self.assertEqual(model.token_limits, [128, 64])
+        self.assertIn("### 2601.00000 — Paper 0", report)
+        self.assertIn("**Note:** The model response was truncated", report)
 
     def test_long_single_abstract_is_shortened_to_fit_context(self):
         model = FakeModel()
@@ -616,39 +542,8 @@ class LocalAnalysisTests(unittest.TestCase):
                 paper_matches, Path("model.gguf"), context_size=1024
             )
 
-        self.assertIn("abstract truncated to fit model context", model.prompts[0])
-        self.assertIn("- Papers analyzed: 1", report)
-
-    def test_synthesis_compression_respects_context_at_every_step(self):
-        class BudgetModel(FakeModel):
-            def create_chat_completion(self, messages, **kwargs):
-                prompt = messages[-1]["content"]
-                self_test.assertLessEqual(
-                    local_analysis._token_count(self, prompt)
-                    + kwargs["max_tokens"]
-                    + local_analysis.CHAT_OVERHEAD_TOKENS,
-                    1024,
-                )
-                result = super().create_chat_completion(messages, **kwargs)
-                if prompt.startswith("Assess"):
-                    result["choices"][0]["message"]["content"] = " ".join(
-                        ["analysis"] * 180
-                    )
-                elif prompt.startswith("Compress"):
-                    result["choices"][0]["message"]["content"] = " ".join(
-                        ["summary"] * 30
-                    )
-                return result
-
-        self_test = self
-        model = BudgetModel()
-        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
-            report = local_analysis.analyze_papers(
-                matches(24), Path("model.gguf"), context_size=1024
-            )
-        self.assertEqual(report.count("### Batch "), 6)
-        self.assertTrue(any(prompt.startswith("Compress") for prompt in model.prompts))
-        self.assertIn("## Cross-paper synthesis", report)
+        self.assertIn("abstract shortened to fit model context", model.prompts[0])
+        self.assertIn("- Papers reviewed: 1", report)
 
     def test_effective_model_context_is_used(self):
         model = FakeModel()
@@ -660,7 +555,7 @@ class LocalAnalysisTests(unittest.TestCase):
             report = local_analysis.analyze_papers(
                 large_matches, Path("model.gguf"), context_size=4096
             )
-        self.assertEqual(report.count("### Batch "), 2)
+        self.assertEqual(report.count("### 2601.0000"), 2)
 
 
 if __name__ == "__main__":

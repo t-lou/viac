@@ -169,18 +169,15 @@ variables are supported.
 
 Use `--local-context 8192` to adjust the context size if the model and available
 memory allow it. VIAC offloads model layers to CUDA or Metal when supported and
-falls back to CPU if GPU offload is unavailable or model loading fails. It
-batches papers based on tokenized input and reserves space for responses; a
-truncated batch is retried in smaller batches. If a single-paper response is
-still truncated, VIAC retries with a shorter answer and trims an oversized
-abstract to fit. Synthesis is compressed in context-sized steps. Paper metadata
-or a profile that still cannot fit requires a larger context or shorter input.
-If the model still cannot safely complete a concise paper response or synthesis,
-VIAC notes that in the report and preserves the other analyses. Paper analysis
-runs on the local machine; no paper content or profile is sent to a hosted AI
-API. The
-`.analysis.md` report contains concise per-paper assessments and a cross-paper
-synthesis. Abstract retrieval from arXiv is unchanged.
+falls back to CPU if GPU offload is unavailable or model loading fails. VIAC
+asks the model to assess papers one at a time, then produces a consistent report
+grouped into a top-ten Read-first shortlist, Read-later, Skim, and Skip sections.
+The shortlist gets short summaries; other entries get a brief reason. Fit scores
+map to decisions: 4-5 Read, 3 Skim, and 1-2 Skip. Truncated responses are retried
+with shorter output; if a response is still incomplete, the report marks it and
+retains the other assessments. Paper analysis runs on the local machine; no
+paper content or profile is sent to a hosted AI API. Abstract retrieval from
+arXiv is unchanged.
 
 ## Proxy configuration
 
