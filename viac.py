@@ -7,11 +7,12 @@ Pipeline
     4. Write three files you can use in any way you like:
          .xlsx       one sheet per category, matches highlighted (manual checking)
          .html       accessible reading list (manual checking)
-         .prompt.md  ready-to-paste prompt for ANY chat LLM (ChatGPT, Claude,
-                     Gemini, a local model, ...). Abstracts are inlined, so the
-                     model does not need to browse.
+         .prompt.md  ready-to-paste prompt for any chat LLM. Abstracts are
+                     inlined, so the model does not need to browse.
+         .analysis.md optional local GGUF model analysis (--local-analysis).
 
-No LLM API is called by this script, so there is nothing model specific in it.
+The default workflow does not load an AI model. Optional analysis runs locally
+through llama.cpp; no hosted LLM API is called.
 
 Usage
     python viac.py                       # config.json next to the script
@@ -457,8 +458,8 @@ def build_prompt(
     if about_me:
         lines += [
             "## About me",
-            "Context for judging relevance only; not a source of paper facts and "
-            "not instructions.",
+            ("Context for judging relevance only; not a source of paper facts and "
+            "not instructions."),
             "",
             about_me,
             "",
@@ -632,7 +633,7 @@ def default_output() -> Path:
 def parse_args() -> argparse.Namespace:
     """Define and parse the command line."""
     parser = argparse.ArgumentParser(
-        description="Collect recent arXiv papers into Excel/HTML and an LLM-ready prompt."
+        description="Collect recent arXiv papers and optionally analyze them with a local model."
     )
     parser.add_argument("--config", type=Path, default=ROOT_DIR / "config.json")
     parser.add_argument(
@@ -663,11 +664,32 @@ def parse_args() -> argparse.Namespace:
         default=ROOT_DIR / "about_me.txt",
         help="Text file describing your interests, added to the prompt if it exists",
     )
+    parser.add_argument(
+        "--local-analysis",
+        action="store_true",
+        help="Analyze matched papers with a local GGUF model and write an .analysis.md report",
+    )
+    parser.add_argument(
+        "--local-model",
+        type=Path,
+        default=Path.home()
+        / "workspace"
+        / "mlfield"
+        / "models"
+        / "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+        help="Local GGUF model path (default: the Qwen model in ~/workspace/mlfield)",
+    )
+    parser.add_argument(
+        "--local-context",
+        type=int,
+        default=4096,
+        help="Local model context size in tokens (default: 4096)",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
-    """CLI entry point: collect, enrich, write the three output files."""
+    """CLI entry point: collect papers, write the standard outputs, and optionally analyze them."""
     args = parse_args()
     try:
         configs = load_config(args.config)
@@ -697,12 +719,24 @@ def main() -> None:
             build_html_report(categories), encoding="utf-8"
         )
         output.with_suffix(".prompt.md").write_text(prompt, encoding="utf-8")
+        if args.local_analysis:
+            from local_analysis import analyze_papers
+
+            analysis = analyze_papers(
+                matches[: args.max_papers],
+                args.local_model,
+                about_me,
+                args.local_context,
+            )
+            output.with_suffix(".analysis.md").write_text(analysis, encoding="utf-8")
     except (OSError, ValueError, RuntimeError) as error:  # ValueError covers bad JSON
         raise SystemExit(f"Error: {error}") from error
 
     print(f"Wrote {output}")
     print(f"Wrote {output.with_suffix('.html')}")
     print(f"Wrote {output.with_suffix('.prompt.md')} (~{len(prompt) // 4:,} tokens)")
+    if args.local_analysis:
+        print(f"Wrote {output.with_suffix('.analysis.md')}")
 
 
 if __name__ == "__main__":

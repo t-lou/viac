@@ -3,3 +3,4 @@
 reports/
 about_me.txt
 **/.DS_Store
+**/__pycache__/

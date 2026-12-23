@@ -78,6 +78,7 @@ reports/
   viac_output_YYYY_MM_DD_HH.xlsx
   viac_output_YYYY_MM_DD_HH.html
   viac_output_YYYY_MM_DD_HH.prompt.md
+  viac_output_YYYY_MM_DD_HH.analysis.md  # only with --local-analysis
 ```
 
 The workbook and companion files share the same base name. `reports/` is ignored
@@ -127,48 +128,38 @@ and research interests. VIAC includes this file in the generated prompt when it
 exists. Without it, the prompt asks for a cautious general assessment.
 `about_me.txt` is ignored by Git so your personal information stays local.
 
-### Optional AI summaries
+### Optional local AI analysis
 
-VIAC can send abstracts to any OpenAI-compatible `/chat/completions` endpoint,
-including Ollama and hosted providers. Configure the endpoint and model with
-command-line options or environment variables:
-
-```sh
-export VIAC_LLM_API_KEY="..."
-"$HOME/.venv314/bin/python" viac.py \
-  --llm-base-url https://api.openai.com/v1 \
-  --llm-model <model> \
-  --focus "robotics, perception, and autonomous systems"
-```
-
-For a local Ollama endpoint:
+By default, VIAC does not load a model; the workbook, HTML reading list, and
+copy-ready prompt work as before. To generate a local Markdown analysis as well,
+install `llama-cpp-python` with support for your hardware:
 
 ```sh
-"$HOME/.venv314/bin/python" viac.py \
-  --llm-base-url http://localhost:11434/v1 \
-  --llm-model llama3.1
+# Apple Silicon (Metal)
+CMAKE_ARGS="-DGGML_METAL=on" "$HOME/.venv314/bin/python" -m pip install llama-cpp-python
+
+# NVIDIA CUDA (use this instead of the Metal command on a CUDA system)
+CMAKE_ARGS="-DGGML_CUDA=on" "$HOME/.venv314/bin/python" -m pip install llama-cpp-python
+
+# CPU only
+"$HOME/.venv314/bin/python" -m pip install llama-cpp-python
 ```
 
-The API key is read only from `VIAC_LLM_API_KEY`; it is never accepted as a
-command-line argument. The equivalent environment variables are:
+Run with the Qwen GGUF at
+`~/workspace/mlfield/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf` (the default
+model path):
 
-- `VIAC_LLM_BASE_URL`
-- `VIAC_LLM_MODEL`
-- `VIAC_LLM_API_KEY`
+```sh
+"$HOME/.venv314/bin/python" viac.py --local-analysis
+```
 
-AI runs can also use:
-
-- `--focus TEXT`: tell the model what topics and findings matter
-- `--batch-size N`: papers summarized per request (default `5`)
-- `--max-papers N`: maximum papers summarized (default `60`)
-- `--llm-temperature N`: optional sampling temperature
-- `--llm-timeout N`: LLM request timeout in seconds (default `300`)
-- `--no-llm`: skip AI summaries even if environment settings are present
-
-When AI summaries succeed, VIAC adds an importance score and summary to the
-Excel workbook, adds an AI digest to the HTML report, and writes
-`<output-name>.digest.md`. Summary cache data is stored in
-`summary_cache.json` beside the workbook and reused across runs.
+Use `--local-model /path/to/model.gguf` to select another local GGUF, or
+`--local-context 8192` to adjust the context size if the model and available
+memory allow it. VIAC offloads model layers to CUDA or Metal when supported and
+falls back to CPU if GPU offload is unavailable or model loading fails. Paper
+analysis runs on the local machine; VIAC does not download models or call a
+hosted AI API. The `.analysis.md` report contains concise per-paper assessments
+and a cross-paper synthesis. Abstract retrieval from arXiv is unchanged.
 
 ## Proxy configuration
 
