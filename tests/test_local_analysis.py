@@ -1,5 +1,7 @@
 import argparse
 import contextlib
+import hashlib
+import http.client
 import io
 import sys
 import tempfile
@@ -80,6 +82,7 @@ class LocalAnalysisTests(unittest.TestCase):
                     profile=Path(directory) / "missing-profile.txt",
                     local_analysis=enabled,
                     local_model=Path("model.gguf"),
+                    local_model_dir=Path(directory),
                     local_context=4096,
                 )
                 with (
@@ -189,6 +192,239 @@ class LocalAnalysisTests(unittest.TestCase):
 
         self.assertEqual(device, "Metal")
         self.assertEqual(model.options["n_gpu_layers"], -1)
+
+    def test_selects_largest_model_that_fits_accelerator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, size in [
+                ("qwen-small.gguf", 1),
+                ("llama-large.gguf", 3),
+                ("qwen-too-large.gguf", 7),
+                ("unrelated.gguf", 4),
+                ("llama-00001-of-00002.gguf", 4),
+            ]:
+                with (root / name).open("wb") as file:
+                    file.truncate(size * local_analysis.GIB)
+            with (
+                patch.object(local_analysis, "_available_memory", return_value=16 * local_analysis.GIB),
+                patch.object(local_analysis, "_cuda_free_memory", return_value=6 * local_analysis.GIB),
+                patch.object(local_analysis.sys, "platform", "linux"),
+                patch.object(
+                    local_analysis.importlib, "import_module",
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
+                ),
+            ):
+                selected, device = local_analysis._select_model(root, 4096)
+            self.assertEqual(selected.name, "llama-large.gguf")
+            self.assertEqual(device, "CUDA")
+
+    def test_selects_metal_using_available_unified_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "qwen.gguf").touch()
+            with (
+                patch.object(local_analysis, "_available_memory", return_value=4 * local_analysis.GIB),
+                patch.object(local_analysis.sys, "platform", "darwin"),
+                patch.object(local_analysis.platform, "machine", return_value="arm64"),
+                patch.object(
+                    local_analysis.importlib, "import_module",
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
+                ),
+            ):
+                self.assertEqual(local_analysis._select_model(root, 4096)[1], "Metal")
+
+    def test_auto_gpu_load_does_not_fallback_to_cpu_without_memory(self):
+        def fail_load(**kwargs):
+            raise RuntimeError("GPU failed")
+
+        llama_cpp = SimpleNamespace(
+            llama_supports_gpu_offload=lambda: True,
+            Llama=fail_load,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            model_path = Path(directory) / "qwen.gguf"
+            model_path.touch()
+            with (
+                patch.object(local_analysis.importlib, "import_module", return_value=llama_cpp),
+                patch.object(local_analysis, "_has_nvidia_gpu", return_value=True),
+                patch.object(local_analysis, "_available_memory", return_value=0),
+                patch.object(local_analysis.sys, "platform", "linux"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "not enough available system memory"):
+                    local_analysis._load_model(model_path, 4096, "CUDA")
+
+    def test_selection_falls_back_to_cpu_and_rejects_insufficient_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (root / "qwen.gguf").open("wb") as file:
+                file.truncate(2 * local_analysis.GIB)
+            with (
+                patch.object(local_analysis, "_available_memory", return_value=5 * local_analysis.GIB) as memory,
+                patch.object(local_analysis, "_cuda_free_memory", return_value=2 * local_analysis.GIB),
+                patch.object(local_analysis.sys, "platform", "linux"),
+                patch.object(
+                    local_analysis.importlib, "import_module",
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
+                ),
+            ):
+                self.assertEqual(local_analysis._select_model(root, 4096)[1], "CPU")
+                memory.return_value = 2 * local_analysis.GIB
+                with self.assertRaisesRegex(RuntimeError, "No local Qwen or Llama model fits"):
+                    local_analysis._select_model(root, 4096)
+
+    def test_auto_selection_loads_selected_device(self):
+        model = FakeModel()
+        with (
+            patch.object(local_analysis, "_select_model", return_value=(Path("llama.gguf"), "CPU")) as select,
+            patch.object(local_analysis, "_load_model", return_value=(model, "CPU")) as load,
+        ):
+            report = local_analysis.analyze_papers(matches(1), None, model_dir=Path("models"))
+        select.assert_called_once_with(Path("models"), 4096)
+        load.assert_called_once_with(Path("llama.gguf"), 4096, "CPU")
+        self.assertIn("llama.gguf", report)
+
+    def test_select_download_uses_largest_model_that_fits_gpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "new-model-directory"
+            with (
+                patch.object(local_analysis, "_available_memory", return_value=16 * local_analysis.GIB),
+                patch.object(local_analysis, "_cuda_free_memory", return_value=4 * local_analysis.GIB),
+                patch.object(local_analysis.sys, "platform", "linux"),
+                patch.object(
+                    local_analysis.importlib, "import_module",
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
+                ),
+                patch.object(local_analysis, "_download_model", return_value=root / "download.gguf") as download,
+            ):
+                path, device = local_analysis._select_model(root, 4096)
+            self.assertEqual(path, root / "download.gguf")
+            self.assertEqual(device, "CUDA")
+            self.assertEqual(download.call_args.args[0].filename, "qwen2.5-3b-instruct-q4_k_m.gguf")
+            self.assertEqual(download.call_args.args[1], root)
+
+    def test_select_download_falls_back_to_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                patch.object(local_analysis, "_available_memory", return_value=6 * local_analysis.GIB),
+                patch.object(local_analysis, "_cuda_free_memory", return_value=local_analysis.GIB),
+                patch.object(local_analysis.sys, "platform", "linux"),
+                patch.object(
+                    local_analysis.importlib, "import_module",
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
+                ),
+                patch.object(local_analysis, "_download_model", return_value=root / "download.gguf") as download,
+            ):
+                _, device = local_analysis._select_model(root, 4096)
+            self.assertEqual(device, "CPU")
+            self.assertEqual(download.call_args.args[0].filename, "qwen2.5-7b-instruct-q3_k_m.gguf")
+
+    def test_download_verifies_and_saves_then_reuses_model(self):
+        content = b"GGUF fake model"
+        downloadable = local_analysis.DownloadableModel(
+            "qwen-test.gguf", "https://example.test/model", len(content),
+            hashlib.sha256(content).hexdigest(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "models"
+            with patch.object(local_analysis.urllib.request, "urlopen", return_value=io.BytesIO(content)) as fetch:
+                path = local_analysis._download_model(downloadable, root)
+            self.assertEqual(path.read_bytes(), content)
+            self.assertEqual(list(root.iterdir()), [path])
+            self.assertEqual(fetch.call_count, 1)
+            with (
+                patch.object(local_analysis, "_available_memory", return_value=4 * local_analysis.GIB),
+                patch.object(
+                    local_analysis.importlib, "import_module",
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: False),
+                ),
+                patch.object(local_analysis, "_download_model") as download,
+            ):
+                self.assertEqual(local_analysis._select_model(root, 4096), (path, "CPU"))
+                download.assert_not_called()
+
+    def test_download_failure_cleans_partial_file_and_preserves_existing_model(self):
+        class InterruptedDownload(io.BytesIO):
+            def read(self, size=-1):
+                raise http.client.IncompleteRead(b"partial")
+
+        content = b"GGUF fake model"
+        downloadable = local_analysis.DownloadableModel(
+            "qwen-test.gguf", "https://example.test/model", len(content),
+            hashlib.sha256(content).hexdigest(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for bad_content in (b"bad", b"x" * len(content)):
+                with self.subTest(bad_content=bad_content):
+                    with patch.object(local_analysis.urllib.request, "urlopen", return_value=io.BytesIO(bad_content)):
+                        with self.assertRaisesRegex(RuntimeError, "failed size or SHA-256 verification"):
+                            local_analysis._download_model(downloadable, root)
+                    self.assertEqual(list(root.iterdir()), [])
+            with patch.object(local_analysis.urllib.request, "urlopen", side_effect=OSError("offline")):
+                with self.assertRaisesRegex(RuntimeError, "offline"):
+                    local_analysis._download_model(downloadable, root)
+            self.assertEqual(list(root.iterdir()), [])
+            with patch.object(local_analysis.urllib.request, "urlopen", return_value=InterruptedDownload()):
+                with self.assertRaisesRegex(RuntimeError, "Could not download"):
+                    local_analysis._download_model(downloadable, root)
+            self.assertEqual(list(root.iterdir()), [])
+            existing = root / downloadable.filename
+            existing.write_bytes(b"existing")
+            with patch.object(local_analysis.urllib.request, "urlopen") as fetch:
+                with self.assertRaisesRegex(RuntimeError, "already exists"):
+                    local_analysis._download_model(downloadable, root)
+                fetch.assert_not_called()
+            self.assertEqual(existing.read_bytes(), b"existing")
+
+    def test_truncated_batch_is_split_without_losing_papers(self):
+        class LimitedModel(FakeModel):
+            def create_chat_completion(self, messages, **kwargs):
+                result = super().create_chat_completion(messages, **kwargs)
+                if messages[-1]["content"].count('"arxiv_id"') > 1:
+                    result["choices"][0]["finish_reason"] = "length"
+                return result
+
+        model = LimitedModel()
+        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
+            report = local_analysis.analyze_papers(matches(4), Path("model.gguf"))
+        self.assertEqual(report.count("### Batch "), 4)
+        for index in range(4):
+            self.assertTrue(any(f'"2601.0000{index}"' in prompt for prompt in model.prompts))
+
+    def test_synthesis_compression_respects_context_at_every_step(self):
+        class BudgetModel(FakeModel):
+            def create_chat_completion(self, messages, **kwargs):
+                prompt = messages[-1]["content"]
+                self_test.assertLessEqual(
+                    local_analysis._token_count(self, prompt)
+                    + kwargs["max_tokens"] + local_analysis.CHAT_OVERHEAD_TOKENS,
+                    1024,
+                )
+                result = super().create_chat_completion(messages, **kwargs)
+                if prompt.startswith("Assess"):
+                    result["choices"][0]["message"]["content"] = " ".join(["analysis"] * 180)
+                elif prompt.startswith("Compress"):
+                    result["choices"][0]["message"]["content"] = " ".join(["summary"] * 30)
+                return result
+
+        self_test = self
+        model = BudgetModel()
+        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
+            report = local_analysis.analyze_papers(matches(24), Path("model.gguf"), context_size=1024)
+        self.assertEqual(report.count("### Batch "), 6)
+        self.assertTrue(any(prompt.startswith("Compress") for prompt in model.prompts))
+        self.assertIn("## Cross-paper synthesis", report)
+
+    def test_effective_model_context_is_used(self):
+        model = FakeModel()
+        model.n_ctx = lambda: 1024
+        large_matches = matches(2)
+        for paper, _ in large_matches:
+            paper.abstract = " ".join(["word"] * 400)
+        with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
+            report = local_analysis.analyze_papers(large_matches, Path("model.gguf"), context_size=4096)
+        self.assertEqual(report.count("### Batch "), 2)
 
 
 if __name__ == "__main__":

@@ -145,21 +145,38 @@ CMAKE_ARGS="-DGGML_CUDA=on" "$HOME/.venv314/bin/python" -m pip install llama-cpp
 "$HOME/.venv314/bin/python" -m pip install llama-cpp-python
 ```
 
-Run with the Qwen GGUF at
-`~/workspace/mlfield/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf` (the default
-model path):
+Run:
 
 ```sh
 "$HOME/.venv314/bin/python" viac.py --local-analysis
 ```
 
-Use `--local-model /path/to/model.gguf` to select another local GGUF, or
-`--local-context 8192` to adjust the context size if the model and available
+Use `--local-model-dir /path/to/models` to choose another directory, or
+`--local-model /path/to/model.gguf` to bypass automatic selection. VIAC picks
+the largest candidate file that fits the available CUDA or Apple Silicon unified
+memory, otherwise system memory, with headroom for inference. Accelerators are
+preferred even if a larger model would fit system memory. File size and
+context memory are estimates, not guarantees of model quality or successful
+loading; use an explicit model if the estimate is unsuitable. Candidates must
+contain `qwen` or `llama` in their filename; automatic selection does not
+include split GGUF files. If no local model fits, VIAC downloads an official
+Qwen2.5 Instruct GGUF from Hugging Face into the model directory, selecting a
+0.5B, 1.5B, 3B, or 7B variant based on available memory. Downloads range from
+about 0.5 to 3.8 GB. The download is verified before it is saved and reused on
+later runs. An explicit `--local-model` is never downloaded or replaced. Internet
+access is required for the initial download; standard HTTP(S) proxy environment
+variables are supported.
+
+Use `--local-context 8192` to adjust the context size if the model and available
 memory allow it. VIAC offloads model layers to CUDA or Metal when supported and
-falls back to CPU if GPU offload is unavailable or model loading fails. Paper
-analysis runs on the local machine; VIAC does not download models or call a
-hosted AI API. The `.analysis.md` report contains concise per-paper assessments
-and a cross-paper synthesis. Abstract retrieval from arXiv is unchanged.
+falls back to CPU if GPU offload is unavailable or model loading fails. It
+batches papers based on tokenized input and reserves space for responses; a
+truncated batch is retried in smaller batches. Synthesis is compressed in
+context-sized steps. An individual paper or profile that cannot fit still
+requires a larger context or shorter input. Paper analysis runs on the local
+machine; no paper content or profile is sent to a hosted AI API. The
+`.analysis.md` report contains concise per-paper assessments and a cross-paper
+synthesis. Abstract retrieval from arXiv is unchanged.
 
 ## Proxy configuration
 

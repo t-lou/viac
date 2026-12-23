@@ -672,12 +672,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--local-model",
         type=Path,
-        default=Path.home()
-        / "workspace"
-        / "mlfield"
-        / "models"
-        / "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
-        help="Local GGUF model path (default: the Qwen model in ~/workspace/mlfield)",
+        help="Use this GGUF model instead of automatically selecting one",
+    )
+    parser.add_argument(
+        "--local-model-dir",
+        type=Path,
+        default=Path.home() / "workspace" / "mlfield" / "models",
+        help="Directory of local Qwen/Llama GGUF models for automatic selection",
     )
     parser.add_argument(
         "--local-context",
@@ -727,6 +728,7 @@ def main() -> None:
                 args.local_model,
                 about_me,
                 args.local_context,
+                model_dir=args.local_model_dir,
             )
             output.with_suffix(".analysis.md").write_text(analysis, encoding="utf-8")
     except (OSError, ValueError, RuntimeError) as error:  # ValueError covers bad JSON
