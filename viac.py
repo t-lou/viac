@@ -298,7 +298,7 @@ def load_list(
 
 
 def fetch_abstracts(
-    ids: list[str], timeout: float, batch_size: int = 50, pause: float = 3.0
+    ids: list[str], timeout: float, batch_size: int = 200, pause: float = 3.0
 ) -> dict[str, str]:
     """Fetch abstracts through the arXiv API (listing pages do not contain them).
 
@@ -657,8 +657,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-papers",
         type=int,
-        default=50,
-        help="Papers in the prompt/abstract download (keeps the prompt pasteable)",
+        default=None,
+        help="Optional cap for prompt, abstract downloads, and local analysis (default: all)",
     )
     parser.add_argument(
         "--profile",
@@ -703,9 +703,10 @@ def main() -> None:
             configs, args.show, args.timeout, args.cache_dir
         )
         matches = unique_matches(categories)
-        if len(matches) > args.max_papers:
+        if args.max_papers is not None and len(matches) > args.max_papers:
             warn(
-                f"{len(matches)} matches; prompt and abstracts cover the first {args.max_papers}"
+                f"{len(matches)} matches; prompt, abstracts, and analysis cover "
+                f"the first {args.max_papers}"
             )
         if args.abstracts:
             attach_abstracts(categories, args.timeout, args.max_papers)

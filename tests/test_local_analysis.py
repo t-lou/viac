@@ -26,11 +26,18 @@ class FakeModel:
     def create_chat_completion(self, messages, **kwargs):
         prompt = messages[-1]["content"]
         self.prompts.append(prompt)
-        content = self.responses.pop(0) if self.responses else (
-            "FIT: 4\n"
-            "ACTION: READ\n"
-            "WHY: It directly matches the research interests.\n"
-            "SUMMARY: The paper proposes a method and reports benchmark results."
+        content = (
+            self.responses.pop(0)
+            if self.responses
+            else (
+                "FIT: 8.4\n"
+                "ACTION: READ\n"
+                "WHY: It directly matches the research interests.\n"
+                "SUMMARY: The paper proposes a method and reports benchmark results.\n"
+                "APPROACH: It introduces a new perception method.\n"
+                "EVIDENCE: It reports improved benchmark performance.\n"
+                "LIMITATIONS: The abstract does not describe external validation."
+            )
         )
         return {
             "choices": [
@@ -50,9 +57,9 @@ def matches(count):
                 authors="A. Author",
                 subjects="Computer Vision",
                 link=f"https://arxiv.org/abs/2601.0000{index}",
-                pdf="",
+                pdf=f"https://arxiv.org/pdf/2601.0000{index}",
                 id=f"2601.0000{index}",
-                hits=["vision"],
+                hits=["vision", f"paper-{index}"],
                 abstract=f"Abstract for paper {index}.",
             ),
             ["cs.CV"],
@@ -64,7 +71,46 @@ def matches(count):
 class LocalAnalysisTests(unittest.TestCase):
     def test_local_analysis_is_disabled_by_default(self):
         with patch.object(sys, "argv", ["viac.py"]):
-            self.assertFalse(parse_args().local_analysis)
+            args = parse_args()
+            self.assertFalse(args.local_analysis)
+            self.assertIsNone(args.max_papers)
+
+    def test_default_analyzes_all_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "papers.xlsx"
+            args = argparse.Namespace(
+                config=Path("config.json"),
+                output=output,
+                show=25,
+                timeout=30,
+                cache_dir=None,
+                max_papers=None,
+                abstracts=True,
+                profile=Path(directory) / "missing-profile.txt",
+                local_analysis=True,
+                local_model=Path("model.gguf"),
+                local_model_dir=Path(directory),
+                local_context=4096,
+            )
+            all_matches = matches(55)
+            with (
+                patch.object(viac, "parse_args", return_value=args),
+                patch.object(viac, "load_config", return_value=[]),
+                patch.object(viac, "collect_categories", return_value=[]),
+                patch.object(viac, "unique_matches", return_value=all_matches),
+                patch.object(viac, "attach_abstracts") as attach_abstracts,
+                patch.object(
+                    viac, "write_workbook", side_effect=lambda path, _: path.touch()
+                ),
+                patch.object(
+                    local_analysis, "analyze_papers", return_value="# report\n"
+                ) as analyze,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                viac.main()
+
+            attach_abstracts.assert_called_once_with([], 30, None)
+            self.assertEqual(len(analyze.call_args.args[0]), 55)
 
     def test_standard_outputs_remain_and_analysis_is_opt_in(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,44 +167,58 @@ class LocalAnalysisTests(unittest.TestCase):
         self.assertIn("## Read first (top 10)", report)
         self.assertIn("## Skim (0)", report)
         self.assertIn("## Skip (0)", report)
-        self.assertIn("## Short analysis of selected papers", report)
-        self.assertIn("**Fit:** 4/5", report)
-        self.assertIn("**Summary:** The paper proposes a method and reports benchmark results.", report)
+        self.assertIn("## Paper-by-paper analysis", report)
+        self.assertIn(
+            "**Fit:** 8.2/10 (Read; model 8.4/10, keyword specificity 3.1/10, "
+            "adjustment -0.2)",
+            report,
+        )
+        self.assertIn(
+            "**Summary:** The paper proposes a method and reports benchmark results.",
+            report,
+        )
+        self.assertIn("**Approach:** It introduces a new perception method.", report)
+        self.assertIn(
+            "[2601.00000 — Paper 0](https://arxiv.org/abs/2601.00000)", report
+        )
+        self.assertIn("[Download paper](https://arxiv.org/pdf/2601.00000)", report)
         self.assertNotIn("### Batch", report)
         self.assertEqual(len(model.prompts), 5)
         self.assertIn("Paper 0", model.prompts[0])
         self.assertIn("I study computer vision.", model.prompts[0])
         self.assertIn("Paper 4", model.prompts[4])
 
-    def test_only_shortlists_ten_papers_for_full_analysis(self):
+    def test_fully_analyzes_every_paper_and_shortlists_ten(self):
         model = FakeModel()
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(12), Path("model.gguf"))
 
-        self.assertIn("- Selection: 10 read first, 2 read later, 0 skim, 0 skip", report)
-        self.assertEqual(report.count("**Summary:**"), 10)
+        self.assertIn(
+            "- Selection: 10 read first, 2 read later, 0 skim, 0 skip", report
+        )
+        self.assertEqual(report.count("**Summary:**"), 12)
         self.assertIn("## Read later (2)", report)
         self.assertEqual(len(model.prompts), 12)
 
     def test_analyzes_highest_fit_skims_when_there_are_no_read_recommendations(self):
         model = FakeModel(
             responses=[
-                "FIT: 3\nACTION: SKIM\nWHY: Partial fit.\nSUMMARY: Brief summary.",
-                "FIT: 3\nACTION: SKIM\nWHY: Partial fit.\nSUMMARY: Brief summary.",
+                "FIT: 6.4\nACTION: SKIM\nWHY: Partial fit.\nSUMMARY: Brief summary.",
+                "FIT: 6.3\nACTION: SKIM\nWHY: Partial fit.\nSUMMARY: Brief summary.",
             ]
         )
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(2), Path("model.gguf"))
 
-        self.assertIn("## Short analysis of highest-fit Skim papers", report)
+        self.assertIn("## Paper-by-paper analysis", report)
         self.assertEqual(report.count("**Summary:**"), 2)
 
     def test_report_groups_read_skim_skip_and_ranks_read_papers(self):
         model = FakeModel(
             responses=[
-                "FIT: 3\nACTION: READ\nWHY: Some overlap with my interests.\nSUMMARY: It describes a segmentation method.",
-                "FIT: 5\nACTION: READ\nWHY: Strong match for my research.\nSUMMARY: It introduces a perception model.",
-                "FIT: 1\nACTION: SKIP\nWHY: Little connection to my work.\nSUMMARY: It studies an unrelated topic.",
+                "FIT: 6.4\nACTION: SKIM\nWHY: Some overlap with my interests.\nSUMMARY: It describes a segmentation method.",
+                "FIT: 8.9\nACTION: READ\nWHY: Strong match for my research.\nSUMMARY: It introduces a perception model.",
+                "FIT: 2.1\nACTION: SKIP\nWHY: Little connection to my work.\nSUMMARY: It studies an unrelated topic.",
             ]
         )
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
@@ -166,14 +226,29 @@ class LocalAnalysisTests(unittest.TestCase):
 
         self.assertIn("- Selection: 1 read first, 0 read later, 1 skim, 1 skip", report)
         self.assertLess(
-            report.index("**2601.00001 — Paper 1**"),
+            report.index("**[2601.00001 — Paper 1]"),
             report.index("## Skim (1)"),
         )
         self.assertIn("## Skip (1)", report)
-        self.assertNotIn(
-            "**Fit:** 3/5",
-            report.split("## Short analysis", 1)[1].split("## ", 1)[0],
-        )
+        self.assertIn("**Fit:** 6.2/10 (Skim; model 6.4/10", report)
+        self.assertIn("**Fit:** 8.7/10 (Read; model 8.9/10", report)
+
+    def test_keyword_specificity_breaks_identical_model_score_ties(self):
+        paper_matches = matches(7)
+        for index, (paper, _) in enumerate(paper_matches):
+            paper.hits = (
+                ["detect"] if index < 4 else (["lidar"] if index < 6 else ["stixel"])
+            )
+        assessments = [
+            local_analysis._parse_assessment("FIT: 8.0", paper)
+            for paper, _ in paper_matches
+        ]
+
+        local_analysis._calibrate_assessments(assessments)
+
+        self.assertLess(assessments[0].fit, assessments[4].fit)
+        self.assertLess(assessments[4].fit, assessments[6].fit)
+        self.assertEqual(len({item.fit for item in assessments}), 3)
 
     def test_empty_matches_do_not_load_the_optional_model(self):
         with patch.object(local_analysis, "_load_model") as load_model:
@@ -181,6 +256,33 @@ class LocalAnalysisTests(unittest.TestCase):
 
         self.assertIn("No papers matched", report)
         load_model.assert_not_called()
+
+    def test_unclear_score_uses_the_cautious_skim_default(self):
+        assessment = local_analysis._parse_assessment("", matches(1)[0][0])
+
+        self.assertEqual(assessment.fit, 6.0)
+        self.assertEqual(assessment.action, "SKIM")
+        self.assertFalse(assessment.score_valid)
+
+    def test_score_range_in_prompt_is_not_parsed_as_a_zero_score(self):
+        paper = matches(1)[0][0]
+        assessment = local_analysis._parse_assessment(
+            "FIT: 0.0-10.0\nWHY: Relevant to my interests.", paper
+        )
+
+        self.assertEqual(assessment.fit, 6.0)
+        self.assertEqual(assessment.action, "SKIM")
+        self.assertFalse(assessment.score_valid)
+        report = local_analysis._render_report([assessment], Path("model.gguf"), "CPU")
+        self.assertIn("No valid model fit score was returned", report)
+
+    def test_valid_score_with_explanatory_text_is_parsed(self):
+        assessment = local_analysis._parse_assessment(
+            "FIT: 8.4/10 (strong direct match)\nWHY: Relevant.", matches(1)[0][0]
+        )
+
+        self.assertEqual(assessment.fit, 8.4)
+        self.assertTrue(assessment.score_valid)
 
     def test_model_loader_uses_metal_offload_when_available(self):
         class FakeLlama:
@@ -462,25 +564,36 @@ class LocalAnalysisTests(unittest.TestCase):
             root = Path(directory)
             for bad_content in (b"bad", b"x" * len(content)):
                 with self.subTest(bad_content=bad_content):
-                    with patch.object(
-                        local_analysis.urllib.request,
-                        "urlopen",
-                        return_value=io.BytesIO(bad_content),
-                    ), self.assertRaisesRegex(
-                        RuntimeError, "failed size or SHA-256 verification"
+                    with (
+                        patch.object(
+                            local_analysis.urllib.request,
+                            "urlopen",
+                            return_value=io.BytesIO(bad_content),
+                        ),
+                        self.assertRaisesRegex(
+                            RuntimeError, "failed size or SHA-256 verification"
+                        ),
                     ):
                         local_analysis._download_model(downloadable, root)
                     self.assertEqual(list(root.iterdir()), [])
-            with patch.object(
-                local_analysis.urllib.request, "urlopen", side_effect=OSError("offline")
-            ), self.assertRaisesRegex(RuntimeError, "offline"):
+            with (
+                patch.object(
+                    local_analysis.urllib.request,
+                    "urlopen",
+                    side_effect=OSError("offline"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "offline"),
+            ):
                 local_analysis._download_model(downloadable, root)
             self.assertEqual(list(root.iterdir()), [])
-            with patch.object(
-                local_analysis.urllib.request,
-                "urlopen",
-                return_value=InterruptedDownload(),
-            ), self.assertRaisesRegex(RuntimeError, "Could not download"):
+            with (
+                patch.object(
+                    local_analysis.urllib.request,
+                    "urlopen",
+                    return_value=InterruptedDownload(),
+                ),
+                self.assertRaisesRegex(RuntimeError, "Could not download"),
+            ):
                 local_analysis._download_model(downloadable, root)
             self.assertEqual(list(root.iterdir()), [])
             existing = root / downloadable.filename
@@ -508,9 +621,9 @@ class LocalAnalysisTests(unittest.TestCase):
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(1), Path("model.gguf"))
 
-        self.assertEqual(model.token_limits, [128, 64])
-        self.assertIn("### 2601.00000 — Paper 0", report)
-        self.assertIn("**Fit:** 4/5", report)
+        self.assertEqual(model.token_limits, [341, 170])
+        self.assertIn("### [2601.00000 — Paper 0]", report)
+        self.assertIn("**Fit:** 8.4/10 (Read;", report)
         self.assertEqual(len(model.prompts), 2)
 
     def test_persistently_truncated_assessment_keeps_a_partial_report(self):
@@ -529,8 +642,8 @@ class LocalAnalysisTests(unittest.TestCase):
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(1), Path("model.gguf"))
 
-        self.assertEqual(model.token_limits, [128, 64])
-        self.assertIn("### 2601.00000 — Paper 0", report)
+        self.assertEqual(model.token_limits, [341, 170])
+        self.assertIn("### [2601.00000 — Paper 0]", report)
         self.assertIn("**Note:** The model response was truncated", report)
 
     def test_long_single_abstract_is_shortened_to_fit_context(self):
@@ -555,7 +668,21 @@ class LocalAnalysisTests(unittest.TestCase):
             report = local_analysis.analyze_papers(
                 large_matches, Path("model.gguf"), context_size=4096
             )
-        self.assertEqual(report.count("### 2601.0000"), 2)
+        self.assertEqual(report.count("### [2601.0000"), 2)
+
+    def test_abstract_requests_use_fewer_batched_downloads(self):
+        ids = [f"2601.{index:05d}" for index in range(201)]
+        with (
+            patch.object(viac, "fetch", return_value="<feed/>") as fetch,
+            patch.object(viac.time, "sleep"),
+        ):
+            self.assertEqual(viac.fetch_abstracts(ids, timeout=10), {})
+
+        self.assertEqual(fetch.call_count, 2)
+        first_query = fetch.call_args_list[0].args[0]
+        second_query = fetch.call_args_list[1].args[0]
+        self.assertIn("max_results=200", first_query)
+        self.assertIn("max_results=1", second_query)
 
 
 if __name__ == "__main__":

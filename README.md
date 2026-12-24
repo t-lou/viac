@@ -93,11 +93,14 @@ Override the configuration, output path, listing size, or network timeout:
   --config config.json \
   --output papers.xlsx \
   --show 100 \
+  --max-papers 100 \
   --timeout 30
 ```
 
 Valid `--show` values are `25`, `50`, `100`, `250`, `500`, `1000`, and `2000`.
-The default is `2000`.
+The default is `2000`. By default, the prompt and abstract retrieval include all
+matched papers; `--max-papers` optionally caps prompt contents, abstract
+retrieval, and local analysis.
 
 Use `--cache-dir` to cache arXiv category listing pages, or run
 `"$HOME/.venv314/bin/python" viac.py --help` for the complete option list.
@@ -127,6 +130,8 @@ To personalize these assessments, copy `about_me_example.txt` to
 and research interests. VIAC includes this file in the generated prompt when it
 exists. Without it, the prompt asks for a cautious general assessment.
 `about_me.txt` is ignored by Git so your personal information stays local.
+The arXiv API retrieves abstracts in batches of up to 200 matched papers to
+reduce the number of requests.
 
 ### Optional local AI analysis
 
@@ -172,12 +177,18 @@ memory allow it. VIAC offloads model layers to CUDA or Metal when supported and
 falls back to CPU if GPU offload is unavailable or model loading fails. VIAC
 asks the model to assess papers one at a time, then produces a consistent report
 grouped into a top-ten Read-first shortlist, Read-later, Skim, and Skip sections.
-The shortlist gets short summaries; other entries get a brief reason. Fit scores
-map to decisions: 4-5 Read, 3 Skim, and 1-2 Skip. Truncated responses are retried
-with shorter output; if a response is still incomplete, the report marks it and
-retains the other assessments. Paper analysis runs on the local machine; no
-paper content or profile is sent to a hosted AI API. Abstract retrieval from
-arXiv is unchanged.
+Every analyzed paper gets a 0.0–10.0 fit score, recommendation, summary,
+approach, abstract evidence, limitations or uncertainty, and clickable arXiv
+abstract/PDF links. The model score is adjusted by up to 0.5 points according
+to the relative specificity of matched keywords in the report, helping
+distinguish papers when the local model gives similar ratings. Scores map to
+decisions: 8.0–10.0 Read, 6.0–7.9 Skim, and below 6.0 Skip. Local analysis
+remains optional, but analyzes all matched papers by default; use
+`--max-papers` to cap its work. Truncated responses are retried with shorter
+output; if a response is still incomplete, the report marks it and retains the
+other assessments. Invalid or missing scores are marked and use a cautious
+Skim fallback rather than being treated as zero. Paper analysis runs on the
+local machine; no paper content or profile is sent to a hosted AI API.
 
 ## Proxy configuration
 
