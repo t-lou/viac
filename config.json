@@ -1,29 +1,17 @@
 [
-    {
-        "name": "Vision",
-        "id": "cs.CV",
-        "keywords": [
-            "lidar",
-            "detect",
-            "autonomous",
-            "deep",
-            "anchor"
-        ]
-    },
-    {
-        "name": "Robotics",
-        "id": "cs.RO",
-        "keywords": [
-            "lidar",
-            "detect",
-            "autonomous",
-            "deep",
-            "locali",
-            "stixel",
-            "segm",
-            "semantic",
-            "semseg",
-            "anchor"
-        ]
-    }
+  {
+    "id": "cs.CV",
+    "keywords": [
+      {"term": "lidar", "weight": 2},
+      {"term": "point cloud", "weight": 2, "aliases": ["pointcloud"]},
+      {"term": "detect"},
+      {"term": "self-supervised", "aliases": ["selfsupervised"]},
+      {"term": "distill"},
+      {"term": "medical", "weight": -1}
+    ]
+  },
+  {
+    "id": "cs.RO",
+    "keywords": ["lidar", "locali", "semantic", {"term": "slam", "exact": true}]
+  }
 ]

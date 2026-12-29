@@ -99,12 +99,8 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(viac, "collect_categories", return_value=[]),
                 patch.object(viac, "unique_matches", return_value=all_matches),
                 patch.object(viac, "attach_abstracts") as attach_abstracts,
-                patch.object(
-                    viac, "write_workbook", side_effect=lambda path, _: path.touch()
-                ),
-                patch.object(
-                    local_analysis, "analyze_papers", return_value="# report\n"
-                ) as analyze,
+                patch.object(viac, "write_workbook", side_effect=lambda path, _: path.touch()),
+                patch.object(local_analysis, "analyze_papers", return_value="# report\n") as analyze,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 viac.main()
@@ -157,9 +153,7 @@ class LocalAnalysisTests(unittest.TestCase):
     def test_report_selects_and_summarizes_each_paper_individually(self):
         model = FakeModel()
         with patch.object(local_analysis, "_load_model", return_value=(model, "Metal")):
-            report = local_analysis.analyze_papers(
-                matches(5), Path("qwen.gguf"), "I study computer vision."
-            )
+            report = local_analysis.analyze_papers(matches(5), Path("qwen.gguf"), "I study computer vision.")
 
         self.assertIn("`qwen.gguf` (Metal)", report)
         self.assertIn("- Papers reviewed: 5", report)
@@ -169,8 +163,7 @@ class LocalAnalysisTests(unittest.TestCase):
         self.assertIn("## Skip (0)", report)
         self.assertIn("## Paper-by-paper analysis", report)
         self.assertIn(
-            "**Fit:** 8.2/10 (Read; model 8.4/10, keyword specificity 3.1/10, "
-            "adjustment -0.2)",
+            "**Fit:** 8.2/10 (Read; model 8.4/10, keyword specificity 3.1/10, adjustment -0.2)",
             report,
         )
         self.assertIn(
@@ -178,9 +171,7 @@ class LocalAnalysisTests(unittest.TestCase):
             report,
         )
         self.assertIn("**Approach:** It introduces a new perception method.", report)
-        self.assertIn(
-            "[2601.00000 — Paper 0](https://arxiv.org/abs/2601.00000)", report
-        )
+        self.assertIn("[2601.00000 — Paper 0](https://arxiv.org/abs/2601.00000)", report)
         self.assertIn("[Download paper](https://arxiv.org/pdf/2601.00000)", report)
         self.assertNotIn("### Batch", report)
         self.assertEqual(len(model.prompts), 5)
@@ -193,9 +184,7 @@ class LocalAnalysisTests(unittest.TestCase):
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
             report = local_analysis.analyze_papers(matches(12), Path("model.gguf"))
 
-        self.assertIn(
-            "- Selection: 10 read first, 2 read later, 0 skim, 0 skip", report
-        )
+        self.assertIn("- Selection: 10 read first, 2 read later, 0 skim, 0 skip", report)
         self.assertEqual(report.count("**Summary:**"), 12)
         self.assertIn("## Read later (2)", report)
         self.assertEqual(len(model.prompts), 12)
@@ -236,13 +225,8 @@ class LocalAnalysisTests(unittest.TestCase):
     def test_keyword_specificity_breaks_identical_model_score_ties(self):
         paper_matches = matches(7)
         for index, (paper, _) in enumerate(paper_matches):
-            paper.hits = (
-                ["detect"] if index < 4 else (["lidar"] if index < 6 else ["stixel"])
-            )
-        assessments = [
-            local_analysis._parse_assessment("FIT: 8.0", paper)
-            for paper, _ in paper_matches
-        ]
+            paper.hits = ["detect"] if index < 4 else (["lidar"] if index < 6 else ["stixel"])
+        assessments = [local_analysis._parse_assessment("FIT: 8.0", paper) for paper, _ in paper_matches]
 
         local_analysis._calibrate_assessments(assessments)
 
@@ -266,9 +250,7 @@ class LocalAnalysisTests(unittest.TestCase):
 
     def test_score_range_in_prompt_is_not_parsed_as_a_zero_score(self):
         paper = matches(1)[0][0]
-        assessment = local_analysis._parse_assessment(
-            "FIT: 0.0-10.0\nWHY: Relevant to my interests.", paper
-        )
+        assessment = local_analysis._parse_assessment("FIT: 0.0-10.0\nWHY: Relevant to my interests.", paper)
 
         self.assertEqual(assessment.fit, 6.0)
         self.assertEqual(assessment.action, "SKIM")
@@ -297,9 +279,7 @@ class LocalAnalysisTests(unittest.TestCase):
             model_path = Path(directory) / "model.gguf"
             model_path.touch()
             with (
-                patch.object(
-                    local_analysis.importlib, "import_module", return_value=llama_cpp
-                ),
+                patch.object(local_analysis.importlib, "import_module", return_value=llama_cpp),
                 patch.object(local_analysis.platform, "machine", return_value="arm64"),
                 patch.object(local_analysis.sys, "platform", "darwin"),
             ):
@@ -335,9 +315,7 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(
                     local_analysis.importlib,
                     "import_module",
-                    return_value=SimpleNamespace(
-                        llama_supports_gpu_offload=lambda: True
-                    ),
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
                 ),
             ):
                 selected, device = local_analysis._select_model(root, 4096)
@@ -359,9 +337,7 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(
                     local_analysis.importlib,
                     "import_module",
-                    return_value=SimpleNamespace(
-                        llama_supports_gpu_offload=lambda: True
-                    ),
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
                 ),
             ):
                 self.assertEqual(local_analysis._select_model(root, 4096)[1], "Metal")
@@ -378,15 +354,11 @@ class LocalAnalysisTests(unittest.TestCase):
             model_path = Path(directory) / "qwen.gguf"
             model_path.touch()
             with (
-                patch.object(
-                    local_analysis.importlib, "import_module", return_value=llama_cpp
-                ),
+                patch.object(local_analysis.importlib, "import_module", return_value=llama_cpp),
                 patch.object(local_analysis, "_has_nvidia_gpu", return_value=True),
                 patch.object(local_analysis, "_available_memory", return_value=0),
                 patch.object(local_analysis.sys, "platform", "linux"),
-                self.assertRaisesRegex(
-                    RuntimeError, "not enough available system memory"
-                ),
+                self.assertRaisesRegex(RuntimeError, "not enough available system memory"),
             ):
                 local_analysis._load_model(model_path, 4096, "CUDA")
 
@@ -410,16 +382,12 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(
                     local_analysis.importlib,
                     "import_module",
-                    return_value=SimpleNamespace(
-                        llama_supports_gpu_offload=lambda: True
-                    ),
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
                 ),
             ):
                 self.assertEqual(local_analysis._select_model(root, 4096)[1], "CPU")
                 memory.return_value = 2 * local_analysis.GIB
-                with self.assertRaisesRegex(
-                    RuntimeError, "No local Qwen or Llama model fits"
-                ):
+                with self.assertRaisesRegex(RuntimeError, "No local Qwen or Llama model fits"):
                     local_analysis._select_model(root, 4096)
 
     def test_auto_selection_loads_selected_device(self):
@@ -430,13 +398,9 @@ class LocalAnalysisTests(unittest.TestCase):
                 "_select_model",
                 return_value=(Path("llama.gguf"), "CPU"),
             ) as select,
-            patch.object(
-                local_analysis, "_load_model", return_value=(model, "CPU")
-            ) as load,
+            patch.object(local_analysis, "_load_model", return_value=(model, "CPU")) as load,
         ):
-            report = local_analysis.analyze_papers(
-                matches(1), None, model_dir=Path("models")
-            )
+            report = local_analysis.analyze_papers(matches(1), None, model_dir=Path("models"))
         select.assert_called_once_with(Path("models"), 4096)
         load.assert_called_once_with(Path("llama.gguf"), 4096, "CPU")
         self.assertIn("llama.gguf", report)
@@ -459,9 +423,7 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(
                     local_analysis.importlib,
                     "import_module",
-                    return_value=SimpleNamespace(
-                        llama_supports_gpu_offload=lambda: True
-                    ),
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
                 ),
                 patch.object(
                     local_analysis,
@@ -472,9 +434,7 @@ class LocalAnalysisTests(unittest.TestCase):
                 path, device = local_analysis._select_model(root, 4096)
             self.assertEqual(path, root / "download.gguf")
             self.assertEqual(device, "CUDA")
-            self.assertEqual(
-                download.call_args.args[0].filename, "qwen2.5-3b-instruct-q4_k_m.gguf"
-            )
+            self.assertEqual(download.call_args.args[0].filename, "qwen2.5-3b-instruct-q4_k_m.gguf")
             self.assertEqual(download.call_args.args[1], root)
 
     def test_select_download_falls_back_to_cpu(self):
@@ -486,16 +446,12 @@ class LocalAnalysisTests(unittest.TestCase):
                     "_available_memory",
                     return_value=6 * local_analysis.GIB,
                 ),
-                patch.object(
-                    local_analysis, "_cuda_free_memory", return_value=local_analysis.GIB
-                ),
+                patch.object(local_analysis, "_cuda_free_memory", return_value=local_analysis.GIB),
                 patch.object(local_analysis.sys, "platform", "linux"),
                 patch.object(
                     local_analysis.importlib,
                     "import_module",
-                    return_value=SimpleNamespace(
-                        llama_supports_gpu_offload=lambda: True
-                    ),
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: True),
                 ),
                 patch.object(
                     local_analysis,
@@ -505,9 +461,7 @@ class LocalAnalysisTests(unittest.TestCase):
             ):
                 _, device = local_analysis._select_model(root, 4096)
             self.assertEqual(device, "CPU")
-            self.assertEqual(
-                download.call_args.args[0].filename, "qwen2.5-7b-instruct-q3_k_m.gguf"
-            )
+            self.assertEqual(download.call_args.args[0].filename, "qwen2.5-7b-instruct-q3_k_m.gguf")
 
     def test_download_verifies_and_saves_then_reuses_model(self):
         content = b"GGUF fake model"
@@ -537,15 +491,11 @@ class LocalAnalysisTests(unittest.TestCase):
                 patch.object(
                     local_analysis.importlib,
                     "import_module",
-                    return_value=SimpleNamespace(
-                        llama_supports_gpu_offload=lambda: False
-                    ),
+                    return_value=SimpleNamespace(llama_supports_gpu_offload=lambda: False),
                 ),
                 patch.object(local_analysis, "_download_model") as download,
             ):
-                self.assertEqual(
-                    local_analysis._select_model(root, 4096), (path, "CPU")
-                )
+                self.assertEqual(local_analysis._select_model(root, 4096), (path, "CPU"))
                 download.assert_not_called()
 
     def test_download_failure_cleans_partial_file_and_preserves_existing_model(self):
@@ -570,9 +520,7 @@ class LocalAnalysisTests(unittest.TestCase):
                             "urlopen",
                             return_value=io.BytesIO(bad_content),
                         ),
-                        self.assertRaisesRegex(
-                            RuntimeError, "failed size or SHA-256 verification"
-                        ),
+                        self.assertRaisesRegex(RuntimeError, "failed size or SHA-256 verification"),
                     ):
                         local_analysis._download_model(downloadable, root)
                     self.assertEqual(list(root.iterdir()), [])
@@ -651,9 +599,7 @@ class LocalAnalysisTests(unittest.TestCase):
         paper_matches = matches(1)
         paper_matches[0][0].abstract = "word " * 5000
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
-            report = local_analysis.analyze_papers(
-                paper_matches, Path("model.gguf"), context_size=1024
-            )
+            report = local_analysis.analyze_papers(paper_matches, Path("model.gguf"), context_size=1024)
 
         self.assertIn("abstract shortened to fit model context", model.prompts[0])
         self.assertIn("- Papers reviewed: 1", report)
@@ -665,9 +611,7 @@ class LocalAnalysisTests(unittest.TestCase):
         for paper, _ in large_matches:
             paper.abstract = " ".join(["word"] * 400)
         with patch.object(local_analysis, "_load_model", return_value=(model, "CPU")):
-            report = local_analysis.analyze_papers(
-                large_matches, Path("model.gguf"), context_size=4096
-            )
+            report = local_analysis.analyze_papers(large_matches, Path("model.gguf"), context_size=4096)
         self.assertEqual(report.count("### [2601.0000"), 2)
 
     def test_abstract_requests_use_fewer_batched_downloads(self):

@@ -106,18 +106,13 @@ class PaperAssessment:
 def _available_memory() -> int:
     if sys.platform == "darwin":
         try:
-            result = subprocess.run(
-                ["vm_stat"], capture_output=True, check=True, text=True, timeout=5
-            )
+            result = subprocess.run(["vm_stat"], capture_output=True, check=True, text=True, timeout=5)
             page_match = re.search(r"page size of (\d+) bytes", result.stdout)
             if not page_match:
                 raise ValueError("vm_stat did not report its page size")
             page_size = int(page_match.group(1))
             pages = sum(
-                int(value)
-                for value in re.findall(
-                    r"Pages (?:free|inactive|speculative):\s+(\d+)\.", result.stdout
-                )
+                int(value) for value in re.findall(r"Pages (?:free|inactive|speculative):\s+(\d+)\.", result.stdout)
             )
             if pages:
                 return pages * page_size
@@ -134,9 +129,7 @@ def _available_memory() -> int:
                 return int(match.group(1)) * 1024
         except OSError:
             pass
-    raise RuntimeError(
-        "Could not determine available system memory; specify --local-model explicitly."
-    )
+    raise RuntimeError("Could not determine available system memory; specify --local-model explicitly.")
 
 
 def _cuda_free_memory() -> int:
@@ -168,9 +161,7 @@ def _download_model(model: DownloadableModel, model_dir: Path) -> Path:
     if destination.exists():
         raise RuntimeError(f"Cannot download model: {destination} already exists.")
     if shutil.disk_usage(model_dir).free < model.size:
-        raise RuntimeError(
-            f"Not enough disk space to download {model.filename} to {model_dir}."
-        )
+        raise RuntimeError(f"Not enough disk space to download {model.filename} to {model_dir}.")
 
     print(
         f"No suitable local model found. Downloading {model.filename} "
@@ -179,9 +170,7 @@ def _download_model(model: DownloadableModel, model_dir: Path) -> Path:
     )
     temporary_path = None
     try:
-        with tempfile.NamedTemporaryFile(
-            dir=model_dir, prefix=".viac-model-", delete=False
-        ) as output:
+        with tempfile.NamedTemporaryFile(dir=model_dir, prefix=".viac-model-", delete=False) as output:
             temporary_path = Path(output.name)
             digest = hashlib.sha256()
             size = 0
@@ -190,15 +179,11 @@ def _download_model(model: DownloadableModel, model_dir: Path) -> Path:
                 while chunk := response.read(1024 * 1024):
                     size += len(chunk)
                     if size > model.size:
-                        raise RuntimeError(
-                            f"Downloaded {model.filename} exceeds its expected size."
-                        )
+                        raise RuntimeError(f"Downloaded {model.filename} exceeds its expected size.")
                     digest.update(chunk)
                     output.write(chunk)
             if size != model.size or digest.hexdigest() != model.sha256:
-                raise RuntimeError(
-                    f"Downloaded {model.filename} failed size or SHA-256 verification."
-                )
+                raise RuntimeError(f"Downloaded {model.filename} failed size or SHA-256 verification.")
         os.link(temporary_path, destination)
     except (OSError, http.client.HTTPException) as error:
         raise RuntimeError(f"Could not download {model.filename}: {error}") from error
@@ -240,21 +225,12 @@ def _select_model(model_dir: Path, context_size: int) -> tuple[Path, str]:
 
     # GGUF size is a proxy for weights; reserve extra for runtime and KV cache.
     for device, available in devices:
-        fitting = [
-            path
-            for path in candidates
-            if _estimated_memory(path.stat().st_size, context_size) <= available
-        ]
+        fitting = [path for path in candidates if _estimated_memory(path.stat().st_size, context_size) <= available]
         if fitting:
-            return max(
-                fitting, key=lambda path: (path.stat().st_size, path.name)
-            ), device
+            return max(fitting, key=lambda path: (path.stat().st_size, path.name)), device
     for device, available in devices:
         for model in DOWNLOADABLE_MODELS:
-            if (
-                _estimated_memory(model.size, context_size) <= available
-                and not (model_dir / model.filename).exists()
-            ):
+            if _estimated_memory(model.size, context_size) <= available and not (model_dir / model.filename).exists():
                 return _download_model(model, model_dir), device
     raise RuntimeError(
         "No local Qwen or Llama model fits the available memory with runtime headroom; "
@@ -280,13 +256,9 @@ def _has_nvidia_gpu() -> bool:
     return bool(result.stdout.strip())
 
 
-def _load_model(
-    model_path: Path, context_size: int, preferred_device: str | None = None
-) -> tuple[Any, str]:
+def _load_model(model_path: Path, context_size: int, preferred_device: str | None = None) -> tuple[Any, str]:
     if not model_path.is_file():
-        raise FileNotFoundError(
-            f"Local GGUF model not found: {model_path}. Pass an existing file with --local-model."
-        )
+        raise FileNotFoundError(f"Local GGUF model not found: {model_path}. Pass an existing file with --local-model.")
     if model_path.suffix.lower() != ".gguf":
         raise ValueError(f"Local model must be a GGUF file: {model_path}")
     if context_size < 1024:
@@ -325,14 +297,8 @@ def _load_model(
         model = llama_cpp.Llama(**options)
     except (OSError, RuntimeError, ValueError) as error:
         if not gpu_offload:
-            raise RuntimeError(
-                f"Could not load local model {model_path}: {error}"
-            ) from error
-        if (
-            preferred_device
-            and _estimated_memory(model_path.stat().st_size, context_size)
-            > _available_memory()
-        ):
+            raise RuntimeError(f"Could not load local model {model_path}: {error}") from error
+        if preferred_device and _estimated_memory(model_path.stat().st_size, context_size) > _available_memory():
             raise RuntimeError(
                 f"Could not load {model_path} on {detected_device}, and there is "
                 "not enough available system memory for a CPU fallback."
@@ -358,9 +324,7 @@ def _token_count(model: Any, prompt: str) -> int:
     return len(model.tokenize(encoded, add_bos=True))
 
 
-def _generate(
-    model: Any, prompt: str, max_tokens: int, allow_truncated: bool = False
-) -> str:
+def _generate(model: Any, prompt: str, max_tokens: int, allow_truncated: bool = False) -> str:
     result = model.create_chat_completion(
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -381,9 +345,7 @@ def _generate(
     return answer
 
 
-def _paper_prompt(
-    paper: Paper, categories: list[str], profile: str, abstract: str
-) -> str:
+def _paper_prompt(paper: Paper, categories: list[str], profile: str, abstract: str) -> str:
     reader_context = f"\nResearch interests:\n{profile}\n" if profile else ""
     paper_data = json.dumps(
         {
@@ -438,17 +400,13 @@ def _fit_paper_prompt(
 
     abstract = paper.abstract
     low, high = 0, len(abstract)
-    best = _paper_prompt(
-        paper, categories, profile, "(abstract omitted to fit context)"
-    )
+    best = _paper_prompt(paper, categories, profile, "(abstract omitted to fit context)")
     while low <= high:
         middle = (low + high) // 2
         excerpt = abstract[:middle].rstrip()
         if middle < len(abstract):
             excerpt += " ... [abstract shortened to fit model context]"
-        candidate = _paper_prompt(
-            paper, categories, profile, excerpt or "(not available)"
-        )
+        candidate = _paper_prompt(paper, categories, profile, excerpt or "(not available)")
         if _token_count(model, candidate) <= input_budget:
             best = candidate
             low = middle + 1
@@ -503,17 +461,11 @@ def _parse_assessment(answer: str, paper: Paper) -> PaperAssessment:
         )
     )
     score_valid = fit_match is not None and float(fit_match.group(1)) <= 10
-    fit = (
-        round(min(10.0, max(0.0, float(fit_match.group(1)))), 1)
-        if score_valid and fit_match
-        else 6.0
-    )
+    fit = round(min(10.0, max(0.0, float(fit_match.group(1)))), 1) if score_valid and fit_match else 6.0
 
     action = "READ" if fit >= 8 else ("SKIM" if fit >= 6 else "SKIP")
 
-    fallback_why = (
-        "The model did not return a clear reason; use the abstract to judge fit."
-    )
+    fallback_why = "The model did not return a clear reason; use the abstract to judge fit."
     why = _short_sentence(_label(answer, "WHY"), fallback_why, 180)
     abstract = paper.abstract.strip()
     abstract_sentences = re.split(r"(?<=[.!?])\s+", abstract) if abstract else []
@@ -566,9 +518,7 @@ def _calibrate_assessments(assessments: list[PaperAssessment]) -> None:
     if not paper_count:
         return
     frequencies = Counter(
-        keyword.casefold()
-        for item in assessments
-        for keyword in {hit.casefold() for hit in item.paper.hits}
+        keyword.casefold() for item in assessments for keyword in {hit.casefold() for hit in item.paper.hits}
     )
     denominator = math.log(paper_count + 1)
     for item in assessments:
@@ -578,10 +528,7 @@ def _calibrate_assessments(assessments: list[PaperAssessment]) -> None:
             specificity = 5.0
         else:
             specificity = sum(
-                10
-                * math.log((paper_count + 1) / (frequencies[keyword] + 1))
-                / denominator
-                for keyword in keywords
+                10 * math.log((paper_count + 1) / (frequencies[keyword] + 1)) / denominator for keyword in keywords
             ) / len(keywords)
         item.keyword_specificity = round(specificity, 1)
         item.score_adjustment = round((specificity - 5) / 10, 1)
@@ -589,9 +536,7 @@ def _calibrate_assessments(assessments: list[PaperAssessment]) -> None:
         item.action = "READ" if item.fit >= 8 else ("SKIM" if item.fit >= 6 else "SKIP")
 
 
-def _render_report(
-    assessments: list[PaperAssessment], model_path: Path, device: str
-) -> str:
+def _render_report(assessments: list[PaperAssessment], model_path: Path, device: str) -> str:
     ranked = sorted(
         assessments,
         key=lambda item: (
@@ -624,14 +569,9 @@ def _render_report(
     ]
     if read_first:
         for item in read_first:
-            lines.append(
-                f"- **{_paper_reference(item.paper)}** "
-                f"(fit {_format_fit(item.fit)}): {item.why}"
-            )
+            lines.append(f"- **{_paper_reference(item.paper)}** (fit {_format_fit(item.fit)}): {item.why}")
     else:
-        lines.append(
-            "- None were marked Read; start with the highest-fit Skim papers below."
-        )
+        lines.append("- None were marked Read; start with the highest-fit Skim papers below.")
 
     for heading, selected in (
         ("Read later", read_later),
@@ -643,10 +583,7 @@ def _render_report(
             lines.append("- None.")
             continue
         for item in selected:
-            lines.append(
-                f"- **{_paper_reference(item.paper)}** "
-                f"(fit {_format_fit(item.fit)}): {item.why}"
-            )
+            lines.append(f"- **{_paper_reference(item.paper)}** (fit {_format_fit(item.fit)}): {item.why}")
 
     lines.extend(["", "## Paper-by-paper analysis", ""])
     for item in ranked:
@@ -670,13 +607,10 @@ def _render_report(
             pdf = urllib.parse.quote(paper.pdf, safe=":/%?=&")
             lines.append(f"**PDF:** [Download paper]({pdf})")
         if item.partial:
-            lines.append(
-                "**Note:** The model response was truncated; check the abstract."
-            )
+            lines.append("**Note:** The model response was truncated; check the abstract.")
         if not item.score_valid:
             lines.append(
-                "**Note:** No valid model fit score was returned; the model "
-                "component uses a cautious 6.0/10 default."
+                "**Note:** No valid model fit score was returned; the model component uses a cautious 6.0/10 default."
             )
         lines.append("")
     return "\n".join(lines)
@@ -708,29 +642,21 @@ def analyze_papers(
     answer_tokens = min(384, max(192, context_size // 12))
     assessments = []
     for paper, categories in matches:
-        prompt = _fit_paper_prompt(
-            model, paper, categories, profile, context_size, answer_tokens
-        )
+        prompt = _fit_paper_prompt(model, paper, categories, profile, context_size, answer_tokens)
         try:
             answer = _generate(model, prompt, answer_tokens)
         except OutputLimitError:
             retry_tokens = min(192, max(96, context_size // 24))
-            retry_prompt = _fit_paper_prompt(
-                model, paper, categories, profile, context_size, retry_tokens
-            )
+            retry_prompt = _fit_paper_prompt(model, paper, categories, profile, context_size, retry_tokens)
             try:
-                answer = _generate(
-                    model, retry_prompt, retry_tokens, allow_truncated=True
-                )
+                answer = _generate(model, retry_prompt, retry_tokens, allow_truncated=True)
             except EmptyModelResponse:
                 answer = ""
         except EmptyModelResponse:
             answer = ""
 
         assessment = _parse_assessment(answer, paper)
-        assessment.partial = (
-            "[Response truncated at the local model token limit.]" in answer
-        )
+        assessment.partial = "[Response truncated at the local model token limit.]" in answer
         if not answer:
             print(
                 f"Warning: the local model returned no assessment for "
