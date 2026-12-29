@@ -30,6 +30,10 @@ CHAT_OVERHEAD_TOKENS = 128
 
 GIB = 1024**3
 
+MIN_KV_CACHE_BYTES_PER_TOKEN = 16 * 1024
+MAX_KV_CACHE_BYTES_PER_TOKEN = 128 * 1024
+KV_CACHE_BYTES_PER_TOKEN_PER_GIB = 32 * 1024
+
 
 DEFAULT_MODEL_DIR = Path.home() / "workspace" / "mlfield" / "models"
 
@@ -131,7 +135,11 @@ def _cuda_free_memory() -> int:
 
 
 def _estimated_memory(model_size: int, context_size: int) -> float:
-    return model_size * 1.25 + GIB + context_size * 128 * 1024
+    kv_cache_bytes_per_token = min(
+        MAX_KV_CACHE_BYTES_PER_TOKEN,
+        max(MIN_KV_CACHE_BYTES_PER_TOKEN, model_size * KV_CACHE_BYTES_PER_TOKEN_PER_GIB // GIB),
+    )
+    return model_size * 1.25 + GIB + context_size * kv_cache_bytes_per_token
 
 
 def _download_model(model: DownloadableModel, model_dir: Path) -> Path:

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from paperpick import arxiv, assess, cli, llm, ranking, report
@@ -98,6 +99,21 @@ class AssessTests(unittest.TestCase):
             llm.open_model(None, Path("."), 4096, "http://localhost:1/v1")
         with self.assertRaises(ValueError):
             llm.ServerModel("file:///etc", "m", 4096)
+
+    def test_auto_selection_finds_small_model_with_default_context(self):
+        model = llm.DOWNLOADABLE_MODELS[-1]
+        with tempfile.TemporaryDirectory() as directory:
+            model_path = Path(directory) / model.filename
+            with model_path.open("wb") as output:
+                output.truncate(model.size)
+            llama_cpp = SimpleNamespace(llama_supports_gpu_offload=lambda: False)
+            with (
+                patch.object(llm, "_available_memory", return_value=2_000_000_000),
+                patch.object(llm.importlib, "import_module", return_value=llama_cpp),
+            ):
+                selected, device = llm._select_model(Path(directory), 4096)
+        self.assertEqual(selected, model_path)
+        self.assertEqual(device, "CPU")
 
 
 class CliTests(unittest.TestCase):
