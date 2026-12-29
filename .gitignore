@@ -5,3 +5,4 @@ about_me.txt
 **/.DS_Store
 **/__pycache__/
 cache/
+state/

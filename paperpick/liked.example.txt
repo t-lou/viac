@@ -1,0 +1,3 @@
+# One arXiv id or URL per line: papers you liked. Copy to liked.txt.
+2001.07685  # FixMatch
+https://arxiv.org/abs/2407.10366
