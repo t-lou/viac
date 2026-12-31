@@ -1,1 +1,2 @@
-I am a ML engineer in area 3D, 2D and multi-modal perception, I would like to be updated about recent new algorithms.
+I work on perception: lidar and camera 3D object detection, point clouds,
+self-supervised pretraining and model distillation.

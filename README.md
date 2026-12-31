@@ -1,76 +1,79 @@
-# paperpick
+# VI(weekly)AC(academy)
 
-A ranked reading list of new arXiv papers. No packages are needed for the basic
-run (Python 3.12+).
+VIAC lists the new arXiv papers of your categories, ranks them by your keywords and interests, and can let a
+local model pick what to read first.
 
 ```sh
-python -m paperpick                 # keyword ranking only
-python -m paperpick --llm --top-k 5 # plus a local model picks the top 5
+python viac.py                             # ranking only
+python viac.py --local-analysis --top-k 5  # plus a local model
 ```
 
-Run it from the folder that holds `config.json`. Each run writes to `reports/`:
+Requirements: Python 3.12+ and `xlsxwriter`. For a local GGUF model also `llama-cpp-python` (build it with
+`CMAKE_ARGS="-DGGML_METAL=on"` or `-DGGML_CUDA=on` for GPU). A model server needs no extra package.
 
-- `papers_<time>.md` and `.html`: the reading list (with `--llm`, the top-k first)
-- `papers_<time>.prompt.md`: paste into any chat LLM if you have no local model
+## Output
 
-Papers processed once are remembered in `state/seen.json`, so the next run ranks only
-new ones. Use `--all` to include them again, or delete the file to start over.
+Each run writes to `reports/`:
 
-## Tell it what you like
+- `.md`: the reading list; with a model, grouped into Read first, Read later, Skim and Skip
+- `.html`: the reading list with abstracts, then the other new titles by category
+- `.xlsx`: one sheet per category, sorted by score, reading-list papers highlighted
+- `.prompt.md`: paste into any chat LLM if you have no local model
 
-- `config.json` (required): categories and keywords.
-- `about_me.txt` (optional): your interests in a few sentences.
-- `liked.txt` (optional): arXiv ids of papers you liked.
+Processed papers are remembered in `state/seen.json`. Runs on later days skip them; runs on the same day see them
+again. `--all` includes everything.
 
-See `about_me.example.txt` and `liked.example.txt`. A VIAC `config.json` works
-unchanged. A keyword is a word prefix (`detect` matches "detection"); it can also
-be an object:
+## Configuration
 
-| field     | meaning                                                              |
-| --------- | -------------------------------------------------------------------- |
-| `term`    | word or phrase; hyphens and punctuation are ignored                   |
-| `weight`  | importance, default 1; negative pushes papers down                    |
-| `aliases` | other spellings, e.g. `pointcloud`                                   |
-| `exact`   | whole words only (use for short terms such as `gan` or `slam`)        |
+`config.json` next to `viac.py` (see `config.example.json`):
 
-## How ranking works
+```json
+[{"name": "Vision", "id": "cs.CV", "keywords": ["detect", {"term": "lidar", "weight": 2}]}]
+```
 
-1. Titles **and abstracts** of all new papers are searched.
-2. A keyword counts more in the title, counts more when few papers contain it,
-   and repeating it soon stops helping (BM25-style).
-3. With `about_me.txt` or `liked.txt`, TF-IDF similarity to these texts is added.
-   It can also bring in up to 10 papers that contain no keyword.
-4. With `--llm`, the model rates the `--list-size` best papers (default 40) one by
-   one; the top `--top-k` are listed first. A paper ranked below the list size in
-   step 1-3 is never seen by the model.
+A keyword is a case-insensitive word prefix (`detect` matches "detection"), or an object:
+
+| field | meaning |
+| --- | --- |
+| `term` | word or phrase; hyphens and punctuation are ignored |
+| `weight` | importance, default 1; negative pushes papers down |
+| `aliases` | other spellings, e.g. `pointcloud` |
+| `exact` | whole words only, for short terms such as `gan` or `slam` |
+
+Optional, both ignored by Git:
+
+- `about_me.txt`: your interests in a few sentences (see `about_me_example.txt`)
+- `liked.txt`: arXiv ids of papers you liked (see `liked_example.txt`)
+
+## Ranking
+
+Titles and abstracts are searched. A keyword counts more in the title and when few papers contain it, and repeating
+it soon stops helping (BM25-style). With `about_me.txt` or `liked.txt`, TF-IDF similarity to them is added and can
+bring in up to 10 papers without a keyword. The best `--max-papers` (default 40) form the reading list. A model only
+sees these.
 
 ## Local model
 
-Either a server with an OpenAI-compatible API (no extra packages):
-
 ```sh
-python -m paperpick --llm-url http://localhost:11434/v1 --llm-model qwen2.5:7b
+python viac.py --local-analysis                          # picks or downloads a GGUF that fits
+python viac.py --local-analysis --local-model model.gguf
+python viac.py --llm-url http://localhost:11434/v1 --llm-model qwen2.5:7b   # OpenAI-compatible server
 ```
 
-or llama.cpp inside the process (`pip install llama-cpp-python`, with
-`CMAKE_ARGS="-DGGML_METAL=on"` or `-DGGML_CUDA=on` for GPU):
+Automatic selection uses the Qwen or Llama GGUF files in `--local-model-dir` (default
+`~/workspace/mlfield/models`); if none fits, a Qwen2.5 Instruct model (0.5-3.8 GB) is downloaded and verified.
+`--llm-url` sends your profile and the abstracts to that address.
 
-```sh
-python -m paperpick --llm                        # picks or downloads a model that fits
-python -m paperpick --llm --model path/to.gguf
-```
+Proxies come from `HTTP_PROXY` / `HTTPS_PROXY`. Run `python viac.py --help` for all options and
+`python -m pytest tests` for the tests.
 
-Automatic selection looks for Qwen/Llama GGUF files in `--model-dir` (default
-`~/workspace/mlfield/models`). If none fits, it downloads a Qwen2.5 Instruct model
-(0.5-3.8 GB) and verifies its checksum.
+## Modules
 
-`--llm-url` sends your profile and the abstracts to that address, so keep it local
-if they should stay on your machine.
-
-Proxies are read from `HTTP_PROXY` / `HTTPS_PROXY`.
-
-## Tests
-
-```sh
-python -m pytest
-```
+| file | job |
+| --- | --- |
+| `viac.py` | configuration, new-paper tracking, command line |
+| `arxiv.py` | listings and abstracts |
+| `ranking.py` | keyword and similarity scores |
+| `local_analysis.py` | the model's assessment of each paper |
+| `llm.py` | model selection, download, loading; server client |
+| `reports.py` | all output files |

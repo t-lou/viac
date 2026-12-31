@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from paperpick.arxiv import Paper
+from arxiv import Paper
 
 K1 = 1.2
 TITLE_WEIGHT = 3.0
@@ -116,17 +116,32 @@ class Keyword:
         if isinstance(entry, str):
             entry = {"term": entry}
         if not isinstance(entry, dict) or not isinstance(entry.get("term"), str):
-            raise ValueError(f"Keyword must be a string or an object with a 'term': {entry!r}")
+            raise ValueError(
+                f"Keyword must be a string or an object with a 'term': {entry!r}"
+            )
         unknown = set(entry) - {"term", "weight", "aliases", "exact"}
         aliases = entry.get("aliases", [])
         weight = entry.get("weight", 1.0)
         if unknown:
-            raise ValueError(f"Unknown keyword fields in {entry['term']!r}: {sorted(unknown)}")
-        if not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases):
+            raise ValueError(
+                f"Unknown keyword fields in {entry['term']!r}: {sorted(unknown)}"
+            )
+        if not isinstance(aliases, list) or not all(
+            isinstance(a, str) for a in aliases
+        ):
             raise ValueError(f"aliases of {entry['term']!r} must be a list of strings")
-        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight):
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(weight)
+        ):
             raise ValueError(f"weight of {entry['term']!r} must be a number")
-        return cls(entry["term"], float(weight), tuple(aliases), bool(entry.get("exact", False)))
+        return cls(
+            entry["term"],
+            float(weight),
+            tuple(aliases),
+            bool(entry.get("exact", False)),
+        )
 
     def count(self, words: list[str]) -> int:
         """Number of positions where the term or one of its aliases starts."""
@@ -137,7 +152,10 @@ class Keyword:
                 continue
             for start in range(len(words) - len(tokens) + 1):
                 window = words[start : start + len(tokens)]
-                if all(w == t if self.exact else w.startswith(t) for w, t in zip(window, tokens)):
+                if all(
+                    w == t if self.exact else w.startswith(t)
+                    for w, t in zip(window, tokens)
+                ):
                     positions.add(start)
         return len(positions)
 
@@ -146,7 +164,9 @@ def keyword_scores(papers: list[Paper], keywords: dict[str, list[Keyword]]) -> N
     """Set ``hits`` and ``keyword_score``; ``keywords`` maps category id to its keywords."""
     words = [(tokenize(p.title), tokenize(p.abstract)) for p in papers]
     unique = {k for group in keywords.values() for k in group}
-    counts = {k: [(k.count(title), k.count(body)) for title, body in words] for k in unique}
+    counts = {
+        k: [(k.count(title), k.count(body)) for title, body in words] for k in unique
+    }
     total = len(papers)
     idf = {}
     for keyword, per_paper in counts.items():
@@ -168,14 +188,23 @@ def keyword_scores(papers: list[Paper], keywords: dict[str, list[Keyword]]) -> N
             title, body = counts[keyword][index]
             frequency = TITLE_WEIGHT * title + body
             if frequency:
-                paper.keyword_score += keyword.weight * idf[keyword] * frequency * (K1 + 1) / (frequency + K1)
+                paper.keyword_score += (
+                    keyword.weight
+                    * idf[keyword]
+                    * frequency
+                    * (K1 + 1)
+                    / (frequency + K1)
+                )
                 if keyword.weight > 0:
                     paper.hits.append(keyword.term)
 
 
 def _terms(text: str) -> list[str]:
     """Words and word pairs without stopwords, with plurals folded."""
-    words = [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in tokenize(text)]
+    words = [
+        w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+        for w in tokenize(text)
+    ]
     words = [w for w in words if w not in STOPWORDS and len(w) > 1 and not w.isdigit()]
     return words + [f"{a} {b}" for a, b in zip(words, words[1:])]
 
@@ -192,7 +221,9 @@ def similarity_scores(papers: list[Paper], references: list[str]) -> None:
 
     def vector(counts: Counter) -> dict[str, float]:
         weights = {
-            t: (1 + math.log(n)) * (math.log((1 + len(documents)) / (1 + frequency[t])) + 1) for t, n in counts.items()
+            t: (1 + math.log(n))
+            * (math.log((1 + len(documents)) / (1 + frequency[t])) + 1)
+            for t, n in counts.items()
         }
         norm = math.sqrt(sum(w * w for w in weights.values())) or 1.0
         return {t: w / norm for t, w in weights.items()}
@@ -200,10 +231,18 @@ def similarity_scores(papers: list[Paper], references: list[str]) -> None:
     query_vectors = [vector(q) for q in queries]
     for paper, document in zip(papers, documents):
         own = vector(document)
-        paper.similarity = max(sum(w * own.get(t, 0.0) for t, w in query.items()) for query in query_vectors)
+        paper.similarity = max(
+            sum(w * own.get(t, 0.0) for t, w in query.items())
+            for query in query_vectors
+        )
 
 
-def rank(papers: list[Paper], keywords: dict[str, list[Keyword]], references: list[str], limit: int) -> list[Paper]:
+def rank(
+    papers: list[Paper],
+    keywords: dict[str, list[Keyword]],
+    references: list[str],
+    limit: int,
+) -> list[Paper]:
     """Score all papers and return at most ``limit`` interesting ones, best first.
 
     Interesting means a positive total score and either a keyword hit or being
@@ -213,7 +252,10 @@ def rank(papers: list[Paper], keywords: dict[str, list[Keyword]], references: li
     similarity_scores(papers, references)
     for paper in papers:
         paper.score = paper.keyword_score + SIMILARITY_WEIGHT * paper.similarity
-    without_hit = sorted((p for p in papers if not p.hits and p.similarity > 0), key=lambda p: -p.similarity)
+    without_hit = sorted(
+        (p for p in papers if not p.hits and p.similarity > 0),
+        key=lambda p: -p.similarity,
+    )
     similar = {id(p) for p in without_hit[:SIMILAR_EXTRA]}
     selected = [p for p in papers if p.score > 0 and (p.hits or id(p) in similar)]
     return sorted(selected, key=lambda p: (-p.score, p.title.casefold()))[:limit]

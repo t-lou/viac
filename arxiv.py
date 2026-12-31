@@ -19,7 +19,7 @@ ARXIV_API = "https://export.arxiv.org/api/query"
 ATOM = "{http://www.w3.org/2005/Atom}"
 VALID_SHOW_VALUES = (25, 50, 100, 250, 500, 1000, 2000)  # page sizes arXiv accepts
 RETRY_STATUS = {429, 500, 502, 503, 504}
-USER_AGENT = "paperpick/1.0"
+USER_AGENT = "viac/4.0"
 
 
 @dataclass
@@ -33,7 +33,9 @@ class Paper:
     pdf: str = ""  # absolute PDF URL
     id: str = ""  # arXiv id without version
     abstract: str = ""
-    categories: list[str] = field(default_factory=list)  # configured categories listing it
+    categories: list[str] = field(
+        default_factory=list
+    )  # configured categories listing it
     hits: list[str] = field(default_factory=list)  # keywords found in title or abstract
     keyword_score: float = 0.0
     similarity: float = 0.0  # cosine similarity to the profile and liked papers
@@ -69,7 +71,9 @@ def fetch(url: str, timeout: float = 30, retries: int = 3) -> str:
                 return response.read().decode("utf-8")
         except urllib.error.HTTPError as error:  # before OSError: it is a subclass
             if error.code not in RETRY_STATUS:
-                raise RuntimeError(f"{url}: HTTP {error.code} {error.reason}") from error
+                raise RuntimeError(
+                    f"{url}: HTTP {error.code} {error.reason}"
+                ) from error
             last_error = error
         except OSError as error:  # URLError, timeouts, connection resets
             last_error = error
@@ -130,7 +134,9 @@ class ArxivListParser(HTMLParser):
         if not self._links:
             return
         values = {
-            name: re.sub(rf"^{name}:\s*", "", clean_text("".join(chunks)), flags=re.IGNORECASE)
+            name: re.sub(
+                rf"^{name}:\s*", "", clean_text("".join(chunks)), flags=re.IGNORECASE
+            )
             for name, chunks in self._chunks.items()
         }
         self.papers.append(
@@ -145,7 +151,9 @@ class ArxivListParser(HTMLParser):
         self._links = {}
 
 
-def load_list(code: str, show: int, timeout: float, cache_dir: Path | None = None) -> list[Paper]:
+def load_list(
+    code: str, show: int, timeout: float, cache_dir: Path | None = None
+) -> list[Paper]:
     """Load the "recent" listing of one category.
 
     Args:
@@ -165,7 +173,10 @@ def load_list(code: str, show: int, timeout: float, cache_dir: Path | None = Non
     cache_file = None
     if cache_dir:
         safe_code = re.sub(r"[^\w.-]", "_", code)
-        cache_file = cache_dir / f"{safe_code}_{show}_{datetime.datetime.now(datetime.UTC).astimezone().date()}.html"
+        cache_file = (
+            cache_dir
+            / f"{safe_code}_{show}_{datetime.datetime.now(datetime.UTC).astimezone().date()}.html"
+        )
     if cache_file and cache_file.exists():
         print(f"Using cached {cache_file.name}")
         text = cache_file.read_text(encoding="utf-8")
@@ -203,11 +214,16 @@ def fetch_details(
         if start:
             time.sleep(pause)
         chunk = ids[start : start + batch_size]
-        query = urllib.parse.urlencode({"id_list": ",".join(chunk), "max_results": len(chunk)})
+        query = urllib.parse.urlencode(
+            {"id_list": ",".join(chunk), "max_results": len(chunk)}
+        )
         root = ET.fromstring(fetch(f"{ARXIV_API}?{query}", timeout))
         for entry in root.findall(f"{ATOM}entry"):
             paper_id = arxiv_id(entry.findtext(f"{ATOM}id", ""))
             abstract = clean_text(entry.findtext(f"{ATOM}summary", ""))
             if paper_id and abstract:
-                details[paper_id] = (clean_text(entry.findtext(f"{ATOM}title", "")), abstract)
+                details[paper_id] = (
+                    clean_text(entry.findtext(f"{ATOM}title", "")),
+                    abstract,
+                )
     return details

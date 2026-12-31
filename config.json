@@ -1,17 +1,48 @@
 [
   {
+    "name": "Vision",
     "id": "cs.CV",
     "keywords": [
-      {"term": "lidar", "weight": 2},
-      {"term": "point cloud", "weight": 2, "aliases": ["pointcloud"]},
-      {"term": "detect"},
-      {"term": "self-supervised", "aliases": ["selfsupervised"]},
-      {"term": "distill"},
-      {"term": "medical", "weight": -1}
+      {
+        "term": "lidar",
+        "weight": 2
+      },
+      {
+        "term": "point cloud",
+        "weight": 2,
+        "aliases": [
+          "pointcloud"
+        ]
+      },
+      {
+        "term": "detect"
+      },
+      {
+        "term": "self-supervised",
+        "aliases": [
+          "selfsupervised"
+        ]
+      },
+      {
+        "term": "distill"
+      },
+      {
+        "term": "medical",
+        "weight": -1
+      }
     ]
   },
   {
+    "name": "Robotics",
     "id": "cs.RO",
-    "keywords": ["lidar", "locali", "semantic", {"term": "slam", "exact": true}]
+    "keywords": [
+      "lidar",
+      "locali",
+      "semantic",
+      {
+        "term": "slam",
+        "exact": true
+      }
+    ]
   }
 ]

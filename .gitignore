@@ -6,3 +6,5 @@ about_me.txt
 **/__pycache__/
 cache/
 state/
+liked.txt
+config.json

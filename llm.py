@@ -89,13 +89,18 @@ class EmptyModelResponse(RuntimeError):
 def _available_memory() -> int:
     if sys.platform == "darwin":
         try:
-            result = subprocess.run(["vm_stat"], capture_output=True, check=True, text=True, timeout=5)
+            result = subprocess.run(
+                ["vm_stat"], capture_output=True, check=True, text=True, timeout=5
+            )
             page_match = re.search(r"page size of (\d+) bytes", result.stdout)
             if not page_match:
                 raise ValueError("vm_stat did not report its page size")
             page_size = int(page_match.group(1))
             pages = sum(
-                int(value) for value in re.findall(r"Pages (?:free|inactive|speculative):\s+(\d+)\.", result.stdout)
+                int(value)
+                for value in re.findall(
+                    r"Pages (?:free|inactive|speculative):\s+(\d+)\.", result.stdout
+                )
             )
             if pages:
                 return pages * page_size
@@ -112,7 +117,9 @@ def _available_memory() -> int:
                 return int(match.group(1)) * 1024
         except OSError:
             pass
-    raise RuntimeError("Could not determine available system memory; specify --model explicitly.")
+    raise RuntimeError(
+        "Could not determine available system memory; specify --local-model explicitly."
+    )
 
 
 def _cuda_free_memory() -> int:
@@ -137,7 +144,10 @@ def _cuda_free_memory() -> int:
 def _estimated_memory(model_size: int, context_size: int) -> float:
     kv_cache_bytes_per_token = min(
         MAX_KV_CACHE_BYTES_PER_TOKEN,
-        max(MIN_KV_CACHE_BYTES_PER_TOKEN, model_size * KV_CACHE_BYTES_PER_TOKEN_PER_GIB // GIB),
+        max(
+            MIN_KV_CACHE_BYTES_PER_TOKEN,
+            model_size * KV_CACHE_BYTES_PER_TOKEN_PER_GIB // GIB,
+        ),
     )
     return model_size * 1.25 + GIB + context_size * kv_cache_bytes_per_token
 
@@ -148,7 +158,9 @@ def _download_model(model: DownloadableModel, model_dir: Path) -> Path:
     if destination.exists():
         raise RuntimeError(f"Cannot download model: {destination} already exists.")
     if shutil.disk_usage(model_dir).free < model.size:
-        raise RuntimeError(f"Not enough disk space to download {model.filename} to {model_dir}.")
+        raise RuntimeError(
+            f"Not enough disk space to download {model.filename} to {model_dir}."
+        )
 
     print(
         f"No suitable local model found. Downloading {model.filename} "
@@ -157,20 +169,26 @@ def _download_model(model: DownloadableModel, model_dir: Path) -> Path:
     )
     temporary_path = None
     try:
-        with tempfile.NamedTemporaryFile(dir=model_dir, prefix=".paperpick-model-", delete=False) as output:
+        with tempfile.NamedTemporaryFile(
+            dir=model_dir, prefix=".viac-model-", delete=False
+        ) as output:
             temporary_path = Path(output.name)
             digest = hashlib.sha256()
             size = 0
-            request = urllib.request.Request(model.url, headers={"User-Agent": "paperpick"})
+            request = urllib.request.Request(model.url, headers={"User-Agent": "VIAC"})
             with urllib.request.urlopen(request, timeout=60) as response:
                 while chunk := response.read(1024 * 1024):
                     size += len(chunk)
                     if size > model.size:
-                        raise RuntimeError(f"Downloaded {model.filename} exceeds its expected size.")
+                        raise RuntimeError(
+                            f"Downloaded {model.filename} exceeds its expected size."
+                        )
                     digest.update(chunk)
                     output.write(chunk)
             if size != model.size or digest.hexdigest() != model.sha256:
-                raise RuntimeError(f"Downloaded {model.filename} failed size or SHA-256 verification.")
+                raise RuntimeError(
+                    f"Downloaded {model.filename} failed size or SHA-256 verification."
+                )
         os.link(temporary_path, destination)
     except (OSError, http.client.HTTPException) as error:
         raise RuntimeError(f"Could not download {model.filename}: {error}") from error
@@ -212,17 +230,26 @@ def _select_model(model_dir: Path, context_size: int) -> tuple[Path, str]:
 
     # GGUF size is a proxy for weights; reserve extra for runtime and KV cache.
     for device, available in devices:
-        fitting = [path for path in candidates if _estimated_memory(path.stat().st_size, context_size) <= available]
+        fitting = [
+            path
+            for path in candidates
+            if _estimated_memory(path.stat().st_size, context_size) <= available
+        ]
         if fitting:
-            return max(fitting, key=lambda path: (path.stat().st_size, path.name)), device
+            return max(
+                fitting, key=lambda path: (path.stat().st_size, path.name)
+            ), device
     for device, available in devices:
         for model in DOWNLOADABLE_MODELS:
-            if _estimated_memory(model.size, context_size) <= available and not (model_dir / model.filename).exists():
+            if (
+                _estimated_memory(model.size, context_size) <= available
+                and not (model_dir / model.filename).exists()
+            ):
                 return _download_model(model, model_dir), device
     raise RuntimeError(
         "No local Qwen or Llama model fits the available memory with runtime headroom; "
         "no downloadable model fits or its destination already exists. "
-        "Add a smaller quantized GGUF or specify --model to override selection."
+        "Add a smaller quantized GGUF or specify --local-model to override selection."
     )
 
 
@@ -251,13 +278,17 @@ def _detect_device(preferred_device: str | None) -> str:
     return "CUDA" if _has_nvidia_gpu() else "CPU"
 
 
-def _load_model(model_path: Path, context_size: int, preferred_device: str | None = None) -> tuple[Any, str]:
+def _load_model(
+    model_path: Path, context_size: int, preferred_device: str | None = None
+) -> tuple[Any, str]:
     if not model_path.is_file():
-        raise FileNotFoundError(f"Local GGUF model not found: {model_path}. Pass an existing file with --model.")
+        raise FileNotFoundError(
+            f"Local GGUF model not found: {model_path}. Pass an existing file with --local-model."
+        )
     if model_path.suffix.lower() != ".gguf":
         raise ValueError(f"Local model must be a GGUF file: {model_path}")
     if context_size < 1024:
-        raise ValueError("--context must be at least 1024 tokens")
+        raise ValueError("--local-context must be at least 1024 tokens")
 
     try:
         llama_cpp = importlib.import_module("llama_cpp")
@@ -284,8 +315,14 @@ def _load_model(model_path: Path, context_size: int, preferred_device: str | Non
         model = llama_cpp.Llama(**options)
     except (OSError, RuntimeError, ValueError) as error:
         if not gpu_offload:
-            raise RuntimeError(f"Could not load local model {model_path}: {error}") from error
-        if preferred_device and _estimated_memory(model_path.stat().st_size, context_size) > _available_memory():
+            raise RuntimeError(
+                f"Could not load local model {model_path}: {error}"
+            ) from error
+        if (
+            preferred_device
+            and _estimated_memory(model_path.stat().st_size, context_size)
+            > _available_memory()
+        ):
             raise RuntimeError(
                 f"Could not load {model_path} on {detected_device}, and there is "
                 "not enough available system memory for a CPU fallback."
@@ -311,7 +348,9 @@ def _token_count(model: Any, prompt: str) -> int:
     return len(model.tokenize(encoded, add_bos=True))
 
 
-def _generate(model: Any, prompt: str, max_tokens: int, allow_truncated: bool = False) -> str:
+def _generate(
+    model: Any, prompt: str, max_tokens: int, allow_truncated: bool = False
+) -> str:
     result = model.create_chat_completion(
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -338,7 +377,9 @@ class ServerModel:
     It offers the two methods of ``llama_cpp.Llama`` that the analysis uses.
     """
 
-    def __init__(self, url: str, model: str, context_size: int, timeout: float = 300) -> None:
+    def __init__(
+        self, url: str, model: str, context_size: int, timeout: float = 300
+    ) -> None:
         if not url.startswith(("http://", "https://")):
             raise ValueError("--llm-url must start with http:// or https://")
         self.url = url.rstrip("/") + "/chat/completions"
@@ -355,15 +396,23 @@ class ServerModel:
 
     def create_chat_completion(self, messages: list[dict], **options: Any) -> dict:
         options.pop("repeat_penalty", None)  # not part of the OpenAI API
-        body = json.dumps({"model": self.model, "messages": messages, **options}).encode("utf-8")
-        request = urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json"})
+        body = json.dumps(
+            {"model": self.model, "messages": messages, **options}
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            self.url, data=body, headers={"Content-Type": "application/json"}
+        )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 result = json.load(response)
         except (OSError, ValueError, http.client.HTTPException) as error:
-            raise RuntimeError(f"LLM server request to {self.url} failed: {error}") from error
+            raise RuntimeError(
+                f"LLM server request to {self.url} failed: {error}"
+            ) from error
         if not isinstance(result, dict) or not result.get("choices"):
-            raise RuntimeError(f"LLM server at {self.url} returned no choices: {str(result)[:200]}")
+            raise RuntimeError(
+                f"LLM server at {self.url} returned no choices: {str(result)[:200]}"
+            )
         return result
 
 
@@ -376,15 +425,15 @@ def open_model(
 ) -> tuple[Any, str]:
     """Return ``(model, description)`` for a server URL, a GGUF file or an auto-selected GGUF."""
     if context_size < 1024:
-        raise ValueError("--context must be at least 1024 tokens")
+        raise ValueError("--local-context must be at least 1024 tokens")
     if url:
         if not name:
             raise ValueError("--llm-url requires --llm-model")
-        return ServerModel(url, name, context_size), f"{name} at {url}"
+        return ServerModel(url, name, context_size), f"`{name}` at {url}"
     if model_path is None:
         model_path, preferred = _select_model(model_dir, context_size)
         model, device = _load_model(model_path, context_size, preferred)
     else:
         model_path = model_path.expanduser()
         model, device = _load_model(model_path, context_size)
-    return model, f"{model_path.name} ({device})"
+    return model, f"`{model_path.name}` ({device})"

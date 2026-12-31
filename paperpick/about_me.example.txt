@@ -1,2 +1,0 @@
-I work on perception: lidar and camera 3D object detection, point clouds,
-self-supervised pretraining and model distillation.
