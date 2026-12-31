@@ -10,6 +10,9 @@
     python viac.py                             # ranking only
     python viac.py --local-analysis --top-k 5  # plus a local model
 
+``--highlights`` replaces steps 1 and 2 by well received papers of the last
+months or years (highlights.py).
+
 See README.md for the configuration and all options.
 """
 
@@ -25,6 +28,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import arxiv
+import highlights
 import llm
 import local_analysis
 import ranking
@@ -117,8 +121,8 @@ def add_abstracts(papers: list[arxiv.Paper], timeout: float) -> bool:
     return True
 
 
-def load_liked(path: Path, timeout: float) -> list[str]:
-    """Texts of liked papers. One arXiv id or URL per line; ``#`` starts a comment."""
+def liked_ids(path: Path) -> list[str]:
+    """One arXiv id or URL per line; ``#`` starts a comment."""
     if not path.is_file():
         return []
     ids = []
@@ -129,6 +133,12 @@ def load_liked(path: Path, timeout: float) -> list[str]:
             ids.append(match.group(1))
         elif entry:
             warn(f"{path.name}: not an arXiv id: {entry!r}")
+    return ids
+
+
+def load_liked(path: Path, timeout: float) -> list[str]:
+    """Titles and abstracts of the liked papers."""
+    ids = liked_ids(path)
     if not ids:
         return []
     try:
@@ -211,6 +221,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=True,
         help="download abstracts (default: yes)",
     )
+    group = parser.add_argument_group("highlights instead of this week's papers")
+    group.add_argument(
+        "--highlights",
+        type=int,
+        nargs="?",
+        const=3,
+        metavar="MONTHS",
+        help="well received papers of the last MONTHS months (default: 3)",
+    )
+    group.add_argument(
+        "--source",
+        choices=("all", "citations", "upvotes"),
+        default="all",
+        help="Semantic Scholar citations, Hugging Face upvotes or both (default)",
+    )
     group = parser.add_argument_group("local model (optional)")
     group.add_argument(
         "--local-analysis",
@@ -241,22 +266,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.max_papers < 1 or args.top_k < 1:
         parser.error("--max-papers and --top-k must be at least 1")
+    if args.highlights is not None and not 1 <= args.highlights <= 60:
+        parser.error("--highlights takes 1 to 60 months")
     args.local_analysis = args.local_analysis or bool(args.llm_url)
     return args
 
 
-def run(args: argparse.Namespace) -> None:
-    configs = load_config(args.config)
-    about_me = (
-        args.profile.read_text(encoding="utf-8").strip()
-        if args.profile.is_file()
-        else ""
-    )
-    seen = load_seen(args.state)
-
+def weekly_papers(
+    args: argparse.Namespace,
+    configs: list[tuple[str, str, list[ranking.Keyword]]],
+    seen: dict[str, str],
+    today: str,
+) -> tuple[list[reports.Category], list[arxiv.Paper]]:
+    """This week's listings without the papers processed on earlier days."""
     categories = collect(configs, args.show, args.timeout, args.cache_dir)
     listed = len(unique_papers(categories))
-    today = _now().date().isoformat()
     # Only papers from earlier days are hidden, so a second run on the same day
     # (for example to add --local-analysis) sees the same papers again.
     if not args.all:
@@ -268,20 +292,69 @@ def run(args: argparse.Namespace) -> None:
     print(
         f"{listed} papers listed, {listed - len(papers)} seen on earlier days, {len(papers)} to rank"
     )
-    if not papers:
-        print(
-            "No new papers, so no report was written. Use --all to rank the listed papers again."
-        )
-        return
+    return categories, papers
 
-    complete = add_abstracts(papers, args.timeout) if args.abstracts else True
-    references = ([about_me] if about_me else []) + load_liked(args.liked, args.timeout)
+
+def highlight_papers(
+    args: argparse.Namespace,
+    configs: list[tuple[str, str, list[ranking.Keyword]]],
+    references: list[str],
+) -> tuple[list[reports.Category], list[arxiv.Paper]]:
+    """``(categories, reading list)`` from citations and upvotes; liked papers left out."""
     keywords = {code: group for _, code, group in configs}
-    selected = ranking.rank(papers, keywords, references, args.max_papers)
+    today = _now().date()
+    sources = []
+    if args.source in ("all", "citations"):
+        sources.append(
+            highlights.fetch_s2(keywords, today, args.highlights, args.timeout, warn)
+        )
+    if args.source in ("all", "upvotes"):
+        sources.append(highlights.fetch_hf(today, args.highlights, args.timeout, warn))
+    papers, impact = highlights.merge(sources)
+    if not papers:
+        raise RuntimeError("No source returned any paper; see the warnings above.")
+    liked = set(liked_ids(args.liked))
+    papers = [p for p in papers if p.id not in liked]
+    selected = highlights.select(papers, impact, keywords, references, args.max_papers)
+    missing = [p for p in selected if not p.abstract]
+    if missing and args.abstracts:
+        add_abstracts(missing, args.timeout)
+    categories = [
+        reports.Category(name, code, [p for p in selected if code in p.categories])
+        for name, code, _ in configs
+    ]
+    print(f"{len(papers)} papers found, {len(selected)} match your interests best")
+    return categories, selected
 
-    output = (
-        args.output or ROOT_DIR / "reports" / f"viac_output_{_now():%Y_%m_%d_%H}.xlsx"
-    ).resolve()
+
+def run(args: argparse.Namespace) -> None:
+    configs = load_config(args.config)
+    about_me = (
+        args.profile.read_text(encoding="utf-8").strip()
+        if args.profile.is_file()
+        else ""
+    )
+    seen = load_seen(args.state)
+    today = _now().date().isoformat()
+    references = ([about_me] if about_me else []) + load_liked(args.liked, args.timeout)
+    complete = False  # highlights never mark papers as processed
+
+    if args.highlights:
+        categories, selected = highlight_papers(args, configs, references)
+        default_name = f"viac_highlights_{args.highlights}m_{_now():%Y_%m_%d_%H}"
+    else:
+        categories, papers = weekly_papers(args, configs, seen, today)
+        if not papers:
+            print(
+                "No new papers, so no report was written. Use --all to rank the listed papers again."
+            )
+            return
+        complete = add_abstracts(papers, args.timeout) if args.abstracts else True
+        keywords = {code: group for _, code, group in configs}
+        selected = ranking.rank(papers, keywords, references, args.max_papers)
+        default_name = f"viac_output_{_now():%Y_%m_%d_%H}"
+
+    output = (args.output or ROOT_DIR / "reports" / f"{default_name}.xlsx").resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
 
     def write(assessments: list, model: str = "", overview: str = "") -> None:

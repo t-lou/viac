@@ -11,6 +11,30 @@ python viac.py --local-analysis --top-k 5  # plus a local model
 Requirements: Python 3.12+ and `xlsxwriter`. For a local GGUF model also `llama-cpp-python` (build it with
 `CMAKE_ARGS="-DGGML_METAL=on"` or `-DGGML_CUDA=on` for GPU). A model server needs no extra package.
 
+## Highlights: the last months or years
+
+The weekly run shows what is new. This run shows what was well received, using the same keywords and interests:
+
+```sh
+python viac.py --highlights                 # last 3 months
+python viac.py --highlights 24              # last 2 years
+python viac.py --highlights --local-analysis
+```
+
+| source | signal | good for |
+| --- | --- | --- |
+| [Semantic Scholar](https://www.semanticscholar.org/?utm_source=api) | citations per month | one or two years |
+| [Hugging Face papers](https://huggingface.co/papers) | community upvotes | recent months, mainly machine learning |
+
+`--source citations` or `--source upvotes` uses only one. Only arXiv papers are kept. The score is half relevance to
+you, half reception, and `--max-papers` sets the length of the list. Papers in `liked.txt` are left out; nothing is
+added to `state/seen.json`. Reports are named `viac_highlights_*`.
+
+Without a key, Semantic Scholar shares one request pool among all users and may refuse requests. A free key in the
+`S2_API_KEY` environment variable helps.
+
+Citations and upvotes measure attention, not quality, and both favour large labs and popular topics.
+
 ## Output
 
 Each run writes to `reports/`:
@@ -78,6 +102,7 @@ order is kept. `--no-review` skips it.
 | --- | --- |
 | `viac.py` | configuration, new-paper tracking, command line |
 | `arxiv.py` | listings and abstracts |
+| `highlights.py` | well received papers from citations and upvotes |
 | `ranking.py` | keyword and similarity scores |
 | `local_analysis.py` | the model's assessment of each paper |
 | `llm.py` | model selection, download, loading; server client |

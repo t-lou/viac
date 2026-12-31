@@ -40,6 +40,7 @@ class Paper:
     keyword_score: float = 0.0
     similarity: float = 0.0  # cosine similarity to the profile and liked papers
     score: float = 0.0
+    signal: str = ""  # citations or upvotes, for highlights
 
 
 def clean_text(text: str) -> str:
@@ -53,7 +54,12 @@ def arxiv_id(url: str) -> str:
     return match.group(1) if match else ""
 
 
-def fetch(url: str, timeout: float = 30, retries: int = 3) -> str:
+def fetch(
+    url: str,
+    timeout: float = 30,
+    retries: int = 3,
+    headers: dict[str, str] | None = None,
+) -> str:
     """GET ``url`` and return the body, retrying transient failures.
 
     429, 5xx, connection errors and timeouts are retried with exponential
@@ -63,7 +69,9 @@ def fetch(url: str, timeout: float = 30, retries: int = 3) -> str:
     Raises:
         RuntimeError: On a non-retryable error or after the last attempt.
     """
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, **(headers or {})}
+    )
     last_error: Exception | None = None
     for attempt in range(retries):
         try:

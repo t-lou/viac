@@ -26,7 +26,7 @@ class Category:
 PROMPT_HEADER = """\
 # arXiv paper triage
 
-Below are recent arXiv papers pre-selected for me by keywords. Help me decide
+Below are arXiv papers pre-selected for me by keywords. Help me decide
 what to read.
 
 For each paper give:
@@ -75,6 +75,8 @@ def _paper_reference(paper: Paper) -> str:
 
 def _why_listed(paper: Paper) -> str:
     parts = [f"score {paper.score:.1f}"]
+    if paper.signal:
+        parts.append(paper.signal)
     if paper.hits:
         parts.append("keywords: " + ", ".join(paper.hits))
     if paper.similarity:
@@ -237,14 +239,15 @@ def build_html_report(
     for paper in ordered:
         parts += _article(paper, rated.get(id(paper)))
     shown = {id(p) for p in ordered}
-    parts.append("<h2>Other new papers</h2>")
-    for category in categories:
-        rest = [p for p in category.papers if id(p) not in shown]
-        parts.append(
-            f"<details><summary>{esc(category.name)} ({len(rest)})</summary><ul>"
-        )
-        parts += [f"<li>{esc(p.title)}<br>{_links(p)}</li>" for p in rest]
-        parts.append("</ul></details>")
+    if any(id(p) not in shown for c in categories for p in c.papers):
+        parts.append("<h2>Other new papers</h2>")
+        for category in categories:
+            rest = [p for p in category.papers if id(p) not in shown]
+            parts.append(
+                f"<details><summary>{esc(category.name)} ({len(rest)})</summary><ul>"
+            )
+            parts += [f"<li>{esc(p.title)}<br>{_links(p)}</li>" for p in rest]
+            parts.append("</ul></details>")
     parts.append("</main></body></html>")
     return "\n".join(parts) + "\n"
 
@@ -271,6 +274,7 @@ def build_prompt(papers: list[Paper], about_me: str = "", top_k: int = 10) -> st
             f"- Categories: {', '.join(paper.categories)}",
             f"- Authors: {paper.authors}",
             f"- Matched keywords: {', '.join(paper.hits)}",
+            *([f"- Reception: {paper.signal}"] if paper.signal else []),
             f"- Abstract: {paper.abstract or '(not available)'}",
         ]
     if not papers:
@@ -292,6 +296,10 @@ def write_workbook(
     widths = [70, 12, 12, 40, 35, 25, 8]
     if with_abstract:
         columns.append("abstract")
+
+    with_signal = any(p.signal for c in categories for p in c.papers)
+    if with_signal:
+        columns.append("reception")
 
     listed = {id(p) for p in selected}
     with xlsxwriter.Workbook(path) as workbook:
@@ -329,3 +337,5 @@ def write_workbook(
                 sheet.write_number(row, 6, round(paper.score, 2), fmt["text"])
                 if with_abstract and paper.abstract:
                     sheet.write(row, 7, paper.abstract, fmt["text"])
+                if with_signal:
+                    sheet.write(row, len(columns) - 1, paper.signal, fmt["text"])
