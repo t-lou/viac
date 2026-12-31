@@ -65,10 +65,10 @@ def matches(count):
 
 
 def report_of(papers, model_path, profile="", **options):
-    assessments, description = local_analysis.analyze_papers(
+    assessments, description, overview = local_analysis.analyze_papers(
         papers, model_path, profile, **options
     )
-    return reports.build_markdown(papers, assessments, description)
+    return reports.build_markdown(papers, assessments, description, overview=overview)
 
 
 class LocalAnalysisTests(unittest.TestCase):
@@ -97,7 +97,7 @@ class LocalAnalysisTests(unittest.TestCase):
         )
         self.assertIn("[Download paper](https://arxiv.org/pdf/2601.00000)", report)
         self.assertNotIn("### Batch", report)
-        self.assertEqual(len(model.prompts), 5)
+        self.assertEqual(len(model.prompts), 6)  # 5 ratings, 1 review
         self.assertIn("Paper 0", model.prompts[0])
         self.assertIn("I study computer vision.", model.prompts[0])
         self.assertIn("Paper 4", model.prompts[4])
@@ -112,7 +112,7 @@ class LocalAnalysisTests(unittest.TestCase):
         )
         self.assertEqual(report.count("**Summary:**"), 12)
         self.assertIn("## Read later (2)", report)
-        self.assertEqual(len(model.prompts), 12)
+        self.assertEqual(len(model.prompts), 13)  # 12 ratings, 1 review
 
     def test_analyzes_highest_fit_skims_when_there_are_no_read_recommendations(self):
         model = FakeModel(
@@ -567,3 +567,41 @@ class MemoryEstimateTests(unittest.TestCase):
         self.assertEqual(cache(llm.GIB // 4), 4096 * 16 * 1024)
         self.assertEqual(cache(2 * llm.GIB), 4096 * 64 * 1024)
         self.assertEqual(cache(30 * llm.GIB), 4096 * 128 * 1024)
+
+
+class ReviewTests(unittest.TestCase):
+    def rate(self, *answers, **options):
+        model = FakeModel(list(answers))
+        with patch.object(llm, "_load_model", return_value=(model, "CPU")):
+            result = local_analysis.analyze_papers(
+                matches(3), Path("model.gguf"), **options
+            )
+        return model, result
+
+    def test_review_reorders_within_the_decision_and_adds_themes(self):
+        model, (assessments, _, overview) = self.rate(
+            "FIT: 9",
+            "FIT: 9",
+            "FIT: 7",
+            "ORDER: 3, 2, 2, 99, 1\nTHEMES: All on perception.",
+        )
+        # paper 2 is first in the model's order but stays a Skim, below both Read papers
+        self.assertEqual(
+            [a.paper.title for a in assessments], ["Paper 1", "Paper 0", "Paper 2"]
+        )
+        self.assertEqual([a.fit for a in assessments], [9.0, 9.0, 7.0])
+        self.assertEqual(overview, "All on perception")
+        self.assertEqual(len(model.prompts), 4)
+
+    def test_unusable_review_keeps_the_rating_order(self):
+        _, (assessments, _, overview) = self.rate(
+            "FIT: 8", "FIT: 9", "FIT: 7", "I like all of them."
+        )
+        self.assertEqual(
+            [a.paper.title for a in assessments], ["Paper 1", "Paper 0", "Paper 2"]
+        )
+        self.assertEqual(overview, "")
+
+    def test_review_can_be_turned_off(self):
+        model, _ = self.rate("FIT: 8", "FIT: 9", "FIT: 7", review=False)
+        self.assertEqual(len(model.prompts), 3)

@@ -67,6 +67,11 @@ Automatic selection uses the Qwen or Llama GGUF files in `--local-model-dir` (de
 Proxies come from `HTTP_PROXY` / `HTTPS_PROXY`. Run `python viac.py --help` for all options and
 `python -m pytest tests` for the tests.
 
+The model works in two fixed steps. It first rates each paper on its own, so every abstract fits a small context.
+It then compares the best rated ones (twice `--top-k`, at most 24) side by side, reorders them and writes a short
+overview of their themes. The second step cannot change scores or decisions, and if its answer is unusable the rating
+order is kept. `--no-review` skips it.
+
 ## Modules
 
 | file | job |

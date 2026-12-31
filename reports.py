@@ -145,9 +145,12 @@ def build_markdown(
     assessments: list[PaperAssessment],
     model: str = "",
     top_k: int = 10,
+    overview: str = "",
 ) -> str:
     """The reading list: the model's selection if there is one, else the ranking."""
     lines = ["# arXiv reading list", ""]
+    if overview:
+        lines += ["## Overview (model-written)", "", _safe(overview), ""]
     if assessments:
         lines += _analysis_lines(assessments, model, top_k)
     elif not selected:
@@ -206,6 +209,7 @@ def build_html_report(
     categories: list[Category],
     selected: list[Paper],
     assessments: list[PaperAssessment],
+    overview: str = "",
 ) -> str:
     """Self-contained accessible page: the reading list, then the other titles by category."""
     esc = html.escape
@@ -226,6 +230,10 @@ def build_html_report(
         "<h1>arXiv reading list</h1>",
         f"<h2>Reading list ({len(ordered)})</h2>",
     ]
+    if overview:
+        parts.append(
+            f"<p><strong>Overview (model-written):</strong> {esc(overview)}</p>"
+        )
     for paper in ordered:
         parts += _article(paper, rated.get(id(paper)))
     shown = {id(p) for p in ordered}

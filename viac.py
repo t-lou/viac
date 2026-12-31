@@ -4,7 +4,8 @@
 2. Keep the papers not listed on an earlier day and fetch their abstracts.
 3. Rank them by keywords and similarity to your interests (ranking.py).
 4. Write .xlsx, .html, .md and .prompt.md (reports.py).
-5. Optional: a local model rates the best ones (local_analysis.py, llm.py).
+5. Optional: a local model rates the best ones, then compares the top of them
+   (local_analysis.py, llm.py).
 
     python viac.py                             # ranking only
     python viac.py --local-analysis --top-k 5  # plus a local model
@@ -231,6 +232,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="OpenAI-compatible server instead of a GGUF, e.g. http://localhost:11434/v1",
     )
     group.add_argument("--llm-model", default="", help="model name on that server")
+    group.add_argument(
+        "--review",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="compare the best rated (default: yes)",
+    )
     args = parser.parse_args(argv)
     if args.max_papers < 1 or args.top_k < 1:
         parser.error("--max-papers and --top-k must be at least 1")
@@ -277,13 +284,13 @@ def run(args: argparse.Namespace) -> None:
     ).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    def write(assessments: list, model: str = "") -> None:
+    def write(assessments: list, model: str = "", overview: str = "") -> None:
         output.with_suffix(".md").write_text(
-            reports.build_markdown(selected, assessments, model, args.top_k),
+            reports.build_markdown(selected, assessments, model, args.top_k, overview),
             encoding="utf-8",
         )
         output.with_suffix(".html").write_text(
-            reports.build_html_report(categories, selected, assessments),
+            reports.build_html_report(categories, selected, assessments, overview),
             encoding="utf-8",
         )
 
@@ -298,7 +305,7 @@ def run(args: argparse.Namespace) -> None:
     )
 
     if args.local_analysis and selected:
-        assessments, model = local_analysis.analyze_papers(
+        assessments, model, overview = local_analysis.analyze_papers(
             selected,
             args.local_model,
             about_me,
@@ -306,13 +313,15 @@ def run(args: argparse.Namespace) -> None:
             args.local_model_dir,
             args.llm_url,
             args.llm_model,
+            args.top_k,
+            args.review,
         )
         if not any(a.score_valid for a in assessments):
             warn(
                 "the model returned no usable score; the reading list keeps the ranking order"
             )
         else:
-            write(assessments, model)
+            write(assessments, model, overview)
             print("Added the model's ratings to .md and .html")
 
     # Remember papers only after a successful run that had their abstracts.
